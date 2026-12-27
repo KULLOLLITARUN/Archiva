@@ -57,7 +57,7 @@ from retrieval.search import apply_threshold, balanced_retrieval, hybrid_retriev
 from retrieval.reranker import rerank
 from agents.router import route
 from agents.worker import SERVICE_UNAVAILABLE_ANSWER, build_prompt, call_groq
-from agents.reflection import reflect, should_force_strong_model
+from agents.reflection import answered_part, reflect, should_force_strong_model
 from agents.query_rewriter import rewrite_for_retry
 from agents.judge import judge_faithfulness
 
@@ -663,7 +663,11 @@ def run_reflection_loop(
                     and JUDGE_CONFIDENCE_THRESHOLD > 0.0
                     and confidence < JUDGE_CONFIDENCE_THRESHOLD
                 ):
-                    verdict = judge_faithfulness(state.active_query(), result["answer"], result["chunks"])
+                    # Only the claims: "X is not found" has nothing in the context to
+                    # support it, so the judge would fail a good partial answer.
+                    verdict = judge_faithfulness(
+                        state.active_query(), answered_part(result["answer"]), result["chunks"],
+                    )
                     if not verdict["faithful"]:
                         print(f"  [JUDGE]  [loop] Judge flagged unfaithful — escalating to healing")
                         state.failure_type   = "HALLUCINATION"
