@@ -428,8 +428,12 @@ mechanical fallback if it fails), then goes through the normal
 retrieve→generate→reflect loop. If a step can't be answered, every step that
 depends on it is **skipped with an explicit reason** rather than retrieving
 for a question that still has an unresolved reference. Independent
-sub-questions are unaffected, and the older single-pronoun anchoring
-("…and what's **their** policy") still applies when there is no placeholder.
+sub-questions are unaffected.
+
+A later step can also point at something an earlier step only **names** ("What
+is the late fee for Northwind, and who is **its** account manager?"). That step
+doesn't depend on the earlier answer: it runs linked to the earlier question,
+plus its answer if there is one.
 
 ---
 

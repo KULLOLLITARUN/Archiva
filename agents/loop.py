@@ -469,8 +469,9 @@ def _run_decomposed(
         not be answered, the step is SKIPPED with an explicit reason instead
         of retrieving for a question that still has an unresolved reference
         — and that skip propagates down the rest of the chain.
-      * A loose pronoun ("their", "it") with no placeholder — anchored to
-        the previous answer as before (anchor_to_prior_answer).
+      * A looser reference ("their", "that contract") with no placeholder —
+        anchored to the question it points at and its answer, if it has one
+        (anchor_to_prior_answer).
 
     The merged result's per-question header shows user-facing text, not the
     internal retrieval query: original wording for plain/anchored steps, the
@@ -478,9 +479,8 @@ def _run_decomposed(
     answer to step N" if the rewrite fell back to pasting answers in).
     """
     sub_results = []
-    prior_answer = ""
-    answers: Dict[int, str] = {}      # 1-based step -> its answer
-    questions: Dict[int, str] = {}    # 1-based step -> resolved question text
+    answers: Dict[int, str] = {}      # 1-based step -> its answer, if it found one
+    questions: Dict[int, str] = {}    # 1-based step -> its question as run, if it ran
     unanswered: set = set()           # 1-based steps with no usable answer
 
     for step, sub_query in enumerate(sub_queries, start=1):
@@ -503,8 +503,6 @@ def _run_decomposed(
             )
             unanswered.add(step)
             sub_results.append((header, result))
-            questions[step] = header
-            prior_answer = ""
             continue
 
         if deps:
@@ -512,7 +510,7 @@ def _run_decomposed(
             header = step_heading(sub_query, resolved_query, answers)
             print(f"  [DECOMPOSE]  [loop] Step {step} resolved: {resolved_query!r}")
         else:
-            resolved_query = anchor_to_prior_answer(sub_query, prior_answer)
+            resolved_query = anchor_to_prior_answer(sub_query, questions, answers)
 
         result = run_reflection_loop(resolved_query, store, intent, force_model, _allow_decompose=False)
         if _is_provider_unavailable(result.get("answer", "")):
@@ -522,11 +520,11 @@ def _run_decomposed(
         sub_results.append((header, result))
 
         answer = result.get("answer", "")
-        answers[step] = answer
-        questions[step] = resolved_query if deps else sub_query
+        questions[step] = resolved_query
         if not answer or answer.strip() == _NOT_FOUND_ANSWER:
             unanswered.add(step)
-        prior_answer = answer
+        else:
+            answers[step] = answer
 
     return _merge_sub_results(sub_results)
 

@@ -3,7 +3,7 @@ _maybe_decompose (the recursion-safe branch decision) and _merge_sub_results
 (combining per-sub-question results). Both are pure — no store/LLM needed."""
 
 import agents.loop as loop
-from agents.decomposer import _mechanical_resolve as loop_mechanical
+from agents.decomposer import _mechanical_resolve as loop_mechanical, promote_back_references
 
 
 # ── _maybe_decompose ────────────────────────────────────────────────────────────
@@ -166,7 +166,7 @@ def test_run_decomposed_calls_loop_per_subquestion_and_merges(monkeypatch):
     assert merged["reflection_reason"] == "decomposed_2_subquestions"
 
 
-def test_run_decomposed_anchors_dependent_subquestion_to_prior_answer(monkeypatch):
+def test_run_decomposed_anchors_dependent_subquestion_to_prior_step(monkeypatch):
     calls = []
 
     def fake_run_reflection_loop(query, store, intent, force_model, _allow_decompose=True):
@@ -183,12 +183,54 @@ def test_run_decomposed_anchors_dependent_subquestion_to_prior_answer(monkeypatc
     )
 
     assert calls[0] == "Who manages the roadmap team?"
-    # Second call must be anchored to the first call's answer, since it
-    # contains "their" (a reference word) - not the literal sub-question.
+    # Second call must be anchored to the first question and its answer, since
+    # it contains "their" (a reference word) - not the literal sub-question.
     assert calls[1] == (
         "What is their vacation policy? "
-        "(referring to: Priya Shah leads the roadmap team.)"
+        "(referring to: Who manages the roadmap team? Priya Shah leads the roadmap team.)"
     )
+
+
+def _run_steps(monkeypatch, steps, answers):
+    """Run *steps* with scripted answers (default: a found one); return the queries that ran."""
+    calls = []
+
+    def fake_run_reflection_loop(query, store, intent, force_model, _allow_decompose=True):
+        calls.append(query)
+        return _result(answers.get(query, "Found."), ["c1"], confidence=0.9)
+
+    monkeypatch.setattr(loop, "run_reflection_loop", fake_run_reflection_loop)
+    loop._run_decomposed(steps, store=None, intent="qa", force_model=None)
+    return calls
+
+
+FEE = "What is the late fee for Northwind Systems?"
+
+
+def test_a_pronoun_after_an_unanswered_step_keeps_the_name_it_refers_to(monkeypatch):
+    # Live bug: this ran as "Who is its account manager? (referring to: Not
+    # found in the document.)" and answered "Not found" for a fact that's there.
+    calls = _run_steps(monkeypatch, [FEE, "Who is its account manager?"], {FEE: loop._NOT_FOUND_ANSWER})
+    assert calls[1] == f"Who is its account manager? (referring to: {FEE})"
+
+
+def test_a_later_pronoun_still_reaches_the_name_through_the_step_between(monkeypatch):
+    calls = _run_steps(monkeypatch, [FEE, "Who is its account manager?", "When does it renew?"],
+                       {FEE: loop._NOT_FOUND_ANSWER})
+    assert "Northwind Systems" in calls[2]
+
+
+def test_that_noun_after_an_unanswered_step_that_names_it_is_not_skipped(monkeypatch):
+    penalty = "What is the penalty on the Contoso contract?"
+    plan = promote_back_references([penalty, "When does that contract renew?"])
+    calls = _run_steps(monkeypatch, plan, {penalty: loop._NOT_FOUND_ANSWER})
+    assert calls == [penalty, f"When does that contract renew? (referring to: {penalty})"]
+
+
+def test_a_pronoun_after_a_skipped_step_keeps_the_name_it_refers_to(monkeypatch):
+    calls = _run_steps(monkeypatch, [FEE, "Is {1} refundable?", "Who is its account manager?"],
+                       {FEE: loop._NOT_FOUND_ANSWER})
+    assert calls == [FEE, f"Who is its account manager? (referring to: {FEE})"]
 
 
 def test_run_decomposed_header_shows_original_subquestion_not_anchored_text(monkeypatch):

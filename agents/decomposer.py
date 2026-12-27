@@ -140,11 +140,29 @@ def sanitize_plan(sub_queries: List[str]) -> List[str]:
 _DEMONSTRATIVE_RE = re.compile(
     r"\b(?:that|this|those|these|the same)\s+([a-z][a-z0-9-]*)('s)?", re.IGNORECASE
 )
-# "Is that before ...", "Was it approved ...": a bare pronoun as the subject
-# of a yes/no step refers to the previous step's answer.
+# "Is that before ...": a bare "that" as the subject of a yes/no step refers to
+# the previous step's answer. "it" may just as well mean something the step
+# named ("... for the Atlas contract, and does it renew?"), so it isn't linked
+# here: anchor_to_prior_answer() gives the step both.
 _SUBJECT_PRONOUN_RE = re.compile(
-    r"^(\s*(?:is|was|are|were|does|did|will|can)\s+)(?:that|this|it)\b", re.IGNORECASE
+    r"^(\s*(?:is|was|are|were|does|did|will|can)\s+)(?:that|this)\b", re.IGNORECASE
 )
+
+# {N} stands for what step N asks for, and that comes first: "Which vendor ...",
+# "What is the late fee ...". Past one of these words, a noun is only
+# mentioned: "... FOR the Atlas contract", "When DOES the contract renew?".
+_MENTIONING_WORDS = (
+    "is are was were be do does did has have had can could must will would should may might "
+    "for of in on with under from by to at about if after before who where when how why"
+).split()
+_MENTIONING_RE = re.compile(r"\b(?:" + "|".join(_MENTIONING_WORDS) + r")\b", re.IGNORECASE)
+_ASKING_RE = re.compile(
+    r"\W*(?:(?:which|what|whose)\b(?:'s|\s+(?:is|are|was|were)\b)?|who(?:'s|\s+(?:is|are|was|were)\b)"
+    r"|(?:is|are|was|were)\s+there\b)", re.IGNORECASE,
+)
+# "that" plus one of these isn't "that <noun>": "equipment that is lost", "Is that before ...".
+_NOT_NOUNS = frozenset(_MENTIONING_WORDS + "the a an it they we you i he she not".split())
+_WORD_RE = re.compile(r"[a-z][a-z0-9-]*", re.IGNORECASE)
 
 
 def _noun_key(word: str) -> str:
@@ -155,20 +173,40 @@ def _noun_key(word: str) -> str:
     return word
 
 
+def _nouns(question: str) -> Set[str]:
+    return {_noun_key(w) for w in _WORD_RE.findall(question)}
+
+
+def _referenced_nouns(query: str) -> Set[str]:
+    """The nouns *query* points back at: {"vendor"} for "that vendor's contract"."""
+    return {_noun_key(noun) for noun, _ in _DEMONSTRATIVE_RE.findall(query) if noun.lower() not in _NOT_NOUNS}
+
+
+def _only_mentions(question: str, noun: str) -> bool:
+    """True when *question* names *noun* on the way to asking for something else."""
+    opening = _ASKING_RE.match(question)
+    rest = question[opening.end():] if opening else question
+    first = next((w for w in _WORD_RE.finditer(rest) if _noun_key(w.group()) == noun), None)
+    return bool(first and _MENTIONING_RE.search(rest[:first.start()]))
+
+
 def promote_back_references(sub_queries: List[str]) -> List[str]:
     """
     Turn leftover back-references into {N} placeholders.
 
-      * "that/this/those/these/the same <noun>" where <noun> appears in an
-        earlier step's question -> {k} for the most recent such step
-        ("When does that vendor's contract renew?" after "Which vendor
-        supplies Atlas?" -> "When does {1}'s contract renew?").
-      * A bare subject pronoun opening a yes/no step ("Is that before the
+      * "that/this/those/these/the same <noun>" where an earlier step asks
+        for <noun> -> {k} for the most recent step with that noun ("When does
+        that vendor's contract renew?" after "Which vendor supplies Atlas?"
+        -> "When does {1}'s contract renew?").
+      * A bare "that"/"this" opening a yes/no step ("Is that before the
         audit?") -> the previous step.
 
-    Deliberately conservative: a demonstrative whose noun appears in no
-    earlier step ("the team that manages the roadmap") is left alone, and
-    steps that already carry a placeholder are not touched.
+    Deliberately conservative: steps that already carry a placeholder are not
+    touched, and neither is a demonstrative whose noun no earlier step has
+    ("the team that manages the roadmap") or one that a step only mentions.
+    "What is the penalty for ending the Atlas contract?" asks for a penalty,
+    so linking "that contract" to its answer was wrong, and skipped the step
+    when there was no penalty to find. anchor_to_prior_answer() links those.
     """
     promoted: List[str] = []
     for position, query in enumerate(sub_queries, start=1):
@@ -176,20 +214,22 @@ def promote_back_references(sub_queries: List[str]) -> List[str]:
             promoted.append(query)
             continue
 
-        earlier_nouns = [
-            {_noun_key(w) for w in re.findall(r"[a-z][a-z0-9-]*", q.lower())}
-            for q in sub_queries[: position - 1]
-        ]
+        earlier_nouns = [_nouns(q) for q in sub_queries[: position - 1]]
+        referenced = _referenced_nouns(query)
 
         def link(match):
             noun = _noun_key(match.group(1))
             for step in range(position - 1, 0, -1):
-                if noun in earlier_nouns[step - 1]:
+                if noun in referenced and noun in earlier_nouns[step - 1]:
+                    # A step that needs an earlier answer itself can't name
+                    # anything on its own, so depending on it is right.
+                    if _only_mentions(sub_queries[step - 1], noun) and not dependencies_of(promoted[step - 1]):
+                        break
                     return "{%d}%s" % (step, match.group(2) or "")
             return match.group(0)
 
         rewritten = _DEMONSTRATIVE_RE.sub(link, query)
-        if rewritten == query:
+        if rewritten == query and not any(referenced & nouns for nouns in earlier_nouns):
             rewritten = _SUBJECT_PRONOUN_RE.sub(lambda m: m.group(1) + "{%d}" % (position - 1), query, count=1)
         promoted.append(rewritten)
     return promoted
@@ -244,20 +284,32 @@ _REFERENCE_WORDS = ("it", "its", "they", "their", "them")
 _REFERENCE_RE = re.compile(r"\b(" + "|".join(_REFERENCE_WORDS) + r")\b", re.IGNORECASE)
 
 
-def anchor_to_prior_answer(sub_query: str, prior_answer: str) -> str:
+def anchor_to_prior_answer(sub_query: str, questions: Dict[int, str], answers: Dict[int, str]) -> str:
     """
-    If sub_query contains a pronoun that plausibly points at the previous
-    sub-question's answer ("what is THEIR vacation policy"), anchor it to
-    that answer so both retrieval and generation see the resolved
-    reference. A no-op when there's nothing to resolve — most decomposed
-    sub-question pairs are genuinely independent, and this must not fire
-    on every short sub-question the way chatbot.rewriter.is_followup()'s
-    "<6 words" fallback would (many self-contained sub-questions ARE
-    short — "What is the vacation policy?" is 5 words).
+    If sub_query points back at an earlier step, anchor it to that step's
+    question and answer so both retrieval and generation see the resolved
+    reference: the latest step for a pronoun ("what is THEIR vacation
+    policy"), the latest one with the noun for "THAT contract". A no-op when
+    there's nothing to resolve — most decomposed sub-question pairs are
+    genuinely independent, and this must not fire on every short sub-question
+    the way chatbot.rewriter.is_followup()'s "<6 words" fallback would (many
+    self-contained sub-questions ARE short — "What is the vacation policy?"
+    is 5 words).
+
+    questions has the steps that ran, answers those that found something. The
+    question matters as much as the answer: in "What is the late fee for Acme,
+    and who is ITS account manager?" only the question names Acme. Anchored to
+    a bare "Not found in the document", the second step was answered "Not
+    found" too.
     """
-    if not prior_answer or not _REFERENCE_RE.search(sub_query):
+    referenced = _referenced_nouns(sub_query)
+    step = max((n for n, q in questions.items() if referenced & _nouns(q)), default=None)
+    if step is None and _REFERENCE_RE.search(sub_query):
+        step = max(questions, default=None)
+    if step is None:
         return sub_query
-    return f"{sub_query} (referring to: {prior_answer})"
+    prior = f"{questions[step]} {_compact(answers.get(step, ''))}".strip()
+    return f"{sub_query} (referring to: {prior})"
 
 
 # ── Dependent-step resolution ───────────────────────────────────────────────────
