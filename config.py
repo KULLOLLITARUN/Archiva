@@ -183,6 +183,8 @@ MAX_CONTEXT_TOKENS = 6000
 # Cosine similarity threshold for a query to be considered a cache hit.
 # 0.97+ required to avoid false hits on structurally similar but topically
 # different queries (e.g. "give summary of linkedin" vs "give summary of roadmap").
+# Necessary but not sufficient: "invoice 1042" vs "invoice 1043" scores 0.98, so
+# the cache also requires the same key words (cache/semantic_cache.py).
 SEMANTIC_CACHE_THRESHOLD = float(os.getenv("SEMANTIC_CACHE_THRESHOLD", 0.97))
 # Maximum number of (query, result) pairs to keep in memory.
 SEMANTIC_CACHE_MAX_SIZE  = int(os.getenv("SEMANTIC_CACHE_MAX_SIZE", 200))

@@ -31,7 +31,7 @@ Multi-Hop Decomposition ── query splits into N sub-questions ──→ run e
    │                                                              through the rest
    │ single question                                             of this pipeline
    ▼                                                              independently,
-Semantic Cache lookup ── hit (cosine ≥ 0.97) ──→ Return cached result  [NO LLM]
+Semantic Cache lookup ── hit (cosine ≥ 0.97, same key words) ──→ Return cached result  [NO LLM]
    │ miss                                                          then merge
    ▼
 Hybrid Retrieval: BM25 + Dense (sentence-transformers) → RRF fusion
@@ -323,7 +323,7 @@ explanations. The most commonly tuned:
 | `FINAL_K` | 5 | Chunks sent to the LLM after reranking |
 | `MAX_REFLECTION_ATTEMPTS` | 3 | Max retrieve→generate→reflect cycles per query |
 | `MIN_REFLECTION_CONFIDENCE` | 0.4 | Confidence floor to accept an answer without retry |
-| `SEMANTIC_CACHE_THRESHOLD` | 0.97 | Cosine similarity for a query cache hit |
+| `SEMANTIC_CACHE_THRESHOLD` | 0.97 | Minimum cosine similarity for a query cache hit. The key words must also match, in order: similarity alone can't tell "invoice 1042" from "invoice 1043" |
 | `MAX_TOTAL_CHUNKS` | 5000 | Hard cap on total stored chunks (see Known Limitations) |
 | `OCR_ENABLED` | true | Turn background OCR of scanned PDFs on/off |
 | `OCR_MAX_PAGES` | 50 | Pages OCR'd per file (beyond this, the rest is skipped) |

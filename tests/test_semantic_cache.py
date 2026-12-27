@@ -3,6 +3,7 @@ eviction, and hit/miss stats. The dense embedder is faked out so these
 tests don't need to load sentence-transformers."""
 
 import numpy as np
+import pytest
 
 from cache.semantic_cache import SemanticCache
 
@@ -94,3 +95,54 @@ def test_stats_hit_rate_computation():
     stats = cache.stats()
     assert stats["hits"] == 2
     assert stats["hit_rate"] == 1.0
+
+
+# ── Similar is not the same question ──────────────────────────────────────────
+# Seen with the real embedder: asking about invoice 1043 right after 1042
+# returned 1042's total. The scores are what all-MiniLM-L6-v2 gives each pair,
+# all above the 0.97 threshold.
+
+def _similar_pair(a: str, b: str, similarity: float) -> SemanticCache:
+    return _cache_with({
+        a: np.array([1.0, 0.0, 0.0]),
+        b: np.array([similarity, 0.0, (1 - similarity ** 2) ** 0.5]),
+    })
+
+
+@pytest.mark.parametrize("asked, then, similarity", [
+    ("What was the total on invoice 1042?", "What was the total on invoice 1043?", 0.9797),
+    ("Summarize invoice INV-2026-0041", "Summarize invoice INV-2026-0042", 0.9981),
+    ("What does section 4.1 say?", "What does section 4.2 say?", 0.9729),
+    ("Which employees are eligible for remote work?", "Which employees are not eligible for remote work?", 0.9703),
+    ("What is the policy for sick leave on Monday?", "What is the policy for sick leave on Tuesday?", 0.9719),
+    ("How do I migrate from Azure to AWS?", "How do I migrate from AWS to Azure?", 0.9954),
+    ("How do I migrate from Azure to AWS?", "How do I migrate to Azure from AWS?", 0.9953),
+])
+def test_a_different_question_never_gets_the_cached_answer(asked, then, similarity):
+    cache = _similar_pair(asked, then, similarity)
+    cache.store(asked, {"answer": "answer to the first question"})
+    assert cache.lookup(then) is None
+    assert cache.stats()["misses"] == 1
+    assert cache.lookup(asked) == {"answer": "answer to the first question"}
+
+
+@pytest.mark.parametrize("asked, then, similarity", [
+    ("What is the notice period?", "What's the notice period?", 0.9885),
+    ("Explain the VPN setup", "Please explain the VPN setup", 0.9880),
+    ("What is the notice period?", "what is the notice period", 0.98),
+])
+def test_the_same_question_worded_slightly_differently_still_hits(asked, then, similarity):
+    cache = _similar_pair(asked, then, similarity)
+    cache.store(asked, {"answer": "a"})
+    assert cache.lookup(then) == {"answer": "a"}
+
+
+def test_the_right_entry_is_found_behind_a_more_similar_wrong_one():
+    cache = _cache_with({
+        "total on invoice 1042": np.array([1.0, 0.0, 0.0]),
+        "the total on invoice 1043": np.array([0.98, 0.0, (1 - 0.98 ** 2) ** 0.5]),
+        "total on invoice 1043": np.array([0.999, 0.0, (1 - 0.999 ** 2) ** 0.5]),
+    })
+    cache.store("total on invoice 1042", {"answer": "500"})
+    cache.store("the total on invoice 1043", {"answer": "900"})
+    assert cache.lookup("total on invoice 1043") == {"answer": "900"}
