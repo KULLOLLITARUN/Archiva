@@ -673,6 +673,11 @@ def run_reflection_loop(
                         state.failure_type   = "HALLUCINATION"
                         state.failure_reason = verdict["reason"]
                         state.answer         = result["answer"]
+                        # If the retry crashes, this answer is what gets returned,
+                        # and it must not still say "passed_all_checks".
+                        result["reflection_reason"] = verdict["reason"]
+                        result["failure_type"]      = "HALLUCINATION"
+                        result["confidence"]        = 0.0
                         action = analyze_failure(state)
                         apply_healing(state, action)
                         state.last_healing_action = action
@@ -692,6 +697,10 @@ def run_reflection_loop(
             state.failure_type   = decision.get("failure_type", "UNKNOWN")
             state.failure_reason = decision.get("reason", "")
             state.answer         = result["answer"]
+            if decision["valid"]:
+                # Passed the checks but fell below the confidence floor: not
+                # accepted, so not reported as passed if the retry crashes.
+                result["reflection_reason"] = "low_confidence"
 
             action = analyze_failure(state)
             apply_healing(state, action)
@@ -719,8 +728,10 @@ def run_reflection_loop(
     except Exception as exc:
         print(f"  [ERR]  [loop] Unexpected error: {exc}")
         if best_result:
+            # Not cached: this is the last attempt's answer, usually one the
+            # checks had just rejected, and caching it would repeat it to
+            # everyone who asks the same thing.
             best_result["healing_action"] = state.last_healing_action
-            semantic_cache.store(query, best_result)
             return best_result
 
     result = _not_found_result(
