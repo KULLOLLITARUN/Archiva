@@ -119,9 +119,9 @@ def main() -> None:
             stopped_early = True
             break
 
-    # Fix #2 (corrected): each add_file() spawns its own background thread, but
-    # self._embed_thread only tracks the LAST one — so wait_for_embeddings() only
-    # joined the final file's thread, leaving the earlier files unembedded.
+    # Fix #2 (corrected): each add_file() embeds its file on its own background
+    # thread, and wait_for_embeddings() gives up on them after a timeout, which a
+    # big first load can exceed, leaving files unembedded.
     #
     # Solution: after the loop, run precompute_embeddings() synchronously on ALL
     # chunks that still lack an embedding. diskcache makes already-computed chunks

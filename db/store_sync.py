@@ -95,12 +95,14 @@ def sync_file_to_postgres(store: MultiDocStore, file_id: str) -> None:
     (db_replace_document) that also bumps store_version - so other worker
     processes either see the document fully or not at all.
 
-    Waits for the background embedding precompute thread first so
+    Waits for this file's background embedding precompute thread first so
     embeddings aren't written as NULL - same race this module's
     docstring-referenced old _save_store() used to guard against for
-    pickling, now guarding the Postgres write instead.
+    pickling, now guarding the Postgres write instead. Only this file's:
+    uploads call this on the event loop, which must not stall because some
+    other document is still embedding.
     """
-    store.wait_for_embeddings()
+    store.wait_for_embeddings(file_id)
 
     record = store.files.get(file_id)
     if record is None:

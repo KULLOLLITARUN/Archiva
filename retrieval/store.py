@@ -1,14 +1,16 @@
 """
 retrieval/store.py — In-memory document store with integrated BM25 index.
 
-Fix #2 (embedding race): wait_for_embeddings() lets callers join the background
-  embedding thread before pickling so the store is always saved with embeddings
-  baked into chunk dicts.
+Fix #2 (embedding race): each add_file() embeds its document on a background
+  thread of its own. wait_for_embeddings() lets callers join those threads
+  before saving or searching, so no document is used while its embeddings are
+  still missing.
 
 Cleanup: ScopedDocStore and multi-tenant scoping removed (auth fully removed).
 """
 
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -37,17 +39,18 @@ class MultiDocStore:
         # apart from `files`/`chunks` so retrieval, BM25 and get_files_summary()
         # never see a document with nothing indexed. See add_pending().
         self.pending: Dict[str, dict]    = {}
-        # Fix #2: track the background embedding thread so we can join it
-        self._embed_thread: Optional[threading.Thread] = None
+        # Fix #2: each document's background embedding thread, by file_id, so we
+        # can join them. A single handle only ever covered the last file added.
+        self._embed_threads: Dict[str, threading.Thread] = {}
 
     def __getstate__(self):
         state = self.__dict__.copy()
-        state["_embed_thread"] = None
+        state["_embed_threads"] = {}
         return state
 
     def __setstate__(self, state):
         self.__dict__.update(state)
-        self._embed_thread = None
+        self._embed_threads = {}
         self.__dict__.setdefault("pending", {})
 
     # ── Private ────────────────────────────────────────────────────────────────
@@ -58,14 +61,13 @@ class MultiDocStore:
         else:
             self._bm25 = None
 
-    def _trigger_embedding_precompute(self, new_chunks: List[dict]) -> None:
+    def _trigger_embedding_precompute(self, new_chunks: List[dict]) -> threading.Thread:
         """
-        Start embedding precompute in a background thread.
+        Start embedding precompute in a background thread and return it.
 
-        Fix #2: stores the thread handle in self._embed_thread so that
-        wait_for_embeddings() can join it before the store is pickled,
-        preventing the race where save_store() runs before embeddings
-        are written into the chunk dicts.
+        Fix #2: add_file() keeps the thread handle so wait_for_embeddings()
+        can join it before the chunks are saved, preventing the race where
+        that happens before embeddings are written into the chunk dicts.
         """
         def _run():
             try:
@@ -75,24 +77,39 @@ class MultiDocStore:
                 print(f"  [WARN]  [store] Embedding precompute failed: {exc}")
 
         t = threading.Thread(target=_run, daemon=True, name="embed-precompute")
-        self._embed_thread = t
         t.start()
+        return t
 
-    def wait_for_embeddings(self, timeout: float = 120.0) -> None:
+    def wait_for_embeddings(self, file_id: Optional[str] = None, timeout: float = 120.0) -> None:
         """
-        Block until the most recent embedding precompute thread finishes.
+        Block until every document is embedded, or only file_id's if given.
 
-        Call this before pickling the store so embeddings are baked in.
+        Call this before searching or saving, so no document is left out. Pass
+        the file_id when saving a single document: /upload does that on the
+        event loop, where waiting for some other, larger document would hold
+        up every request.
+
+        timeout limits the whole wait, however many documents it covers.
         Safe to call even when no thread has started (no-op).
         """
-        if self._embed_thread is not None and self._embed_thread.is_alive():
-            print("  [store] Waiting for embedding precompute to finish…")
-            self._embed_thread.join(timeout=timeout)
-            if self._embed_thread.is_alive():
-                print("  [WARN]  [store] Embedding thread timed out — saving without all embeddings.")
-            else:
-                print("  [store] Embeddings ready.")
-        self._embed_thread = None
+        if file_id is None:
+            threads = list(self._embed_threads.values())   # a copy: add_file() may run meanwhile
+        else:
+            threads = [self._embed_threads.get(file_id)]
+        running = [t for t in threads if t is not None and t.is_alive()]
+        if not running:
+            return
+
+        print("  [store] Waiting for embedding precompute to finish…")
+        deadline = time.monotonic() + timeout
+        for t in running:
+            t.join(timeout=max(0.0, deadline - time.monotonic()))
+
+        unfinished = sum(t.is_alive() for t in running)
+        if unfinished:
+            print(f"  [WARN]  [store] Embedding timed out — continuing without {unfinished} document(s)' embeddings.")
+        else:
+            print("  [store] Embeddings ready.")
 
     # ── Write ──────────────────────────────────────────────────────────────────
 
@@ -150,7 +167,7 @@ class MultiDocStore:
         self._rebuild_index()
 
         # Background embedding precompute (thread tracked for wait_for_embeddings)
-        self._trigger_embedding_precompute(chunks)
+        self._embed_threads[file_id] = self._trigger_embedding_precompute(chunks)
 
         return file_id, "ok"
 
@@ -161,6 +178,7 @@ class MultiDocStore:
         file_record  = self.files.pop(file_id)
         content_hash = file_record["hash"]
         self.file_hash_map.pop(content_hash, None)
+        self._embed_threads.pop(file_id, None)   # its chunks go too: nothing left to wait for
 
         # Remove per-chunk hashes belonging to this file
         removed_hashes = {
@@ -200,6 +218,7 @@ class MultiDocStore:
         self.file_hash_map  = fresh.file_hash_map
         self._chunk_hashes  = fresh._chunk_hashes
         self._bm25          = fresh._bm25
+        self._embed_threads = fresh._embed_threads   # still embedding the chunks taken over above
         self.pending        = merged_pending
 
     # ── Pending (not-yet-searchable) documents ─────────────────────────────────
