@@ -170,6 +170,19 @@ describe('fileType', () => {
   })
 })
 
+describe('passage text', () => {
+  const passage = text => buildEvidence({ ...base, sources: [{ filename: 'a.pdf', page: 1, text, score: 1 }] }).passages[0]
+
+  it('is shown as sent: the API marks what it left out', () => {
+    expect(passage(`… ${'word '.repeat(80)}…`).truncated).toBe(false)
+    expect(passage('A short section, shown whole.').truncated).toBe(false)
+  })
+
+  it('still ends in "…" for conversations saved as the first 200 characters', () => {
+    expect(passage('x'.repeat(200)).truncated).toBe(true)
+  })
+})
+
 describe('highlight', () => {
   const marked = (text, answer) => highlight(text, answer).filter(s => s.mark).map(s => s.text)
 
@@ -186,5 +199,22 @@ describe('highlight', () => {
 
   it('keeps the full text when nothing matches', () => {
     expect(highlight('nothing here', 'unrelated')).toEqual([{ text: 'nothing here', mark: false }])
+  })
+
+  it('marks ids and names the answer writes with look-alike characters', () => {
+    // Non-breaking hyphens and a narrow no-break space, as models write them.
+    expect(marked('VM name: Build-Clone-1 in the portal', 'It is called **Build\u2011Clone\u20111**.')).toEqual(['Build-Clone-1'])
+    expect(marked('Bill to Northgate Engineering today', 'The customer is Northgate\u202fEngineering.')).toEqual(['Northgate Engineering'])
+    // The passage keeps its own characters.
+    expect(highlight('from 2024\u20132026 on', 'It ran 2024-2026.').map(p => p.text).join('')).toBe('from 2024\u20132026 on')
+  })
+
+  it('marks a name with a slash in it as one piece', () => {
+    expect(marked('Billed to M/S Northgate on Friday', 'The customer is M/S Northgate.')).toEqual(['M/S Northgate'])
+  })
+
+  it('does not mark words that only the cited file name contains', () => {
+    expect(marked('Engineering handbook, second edition', 'It is 5 days. [Source: engineering_handbook.pdf, page 2]')).toEqual([])
+    expect(marked('Engineering handbook, second edition', 'It is 5 days. [Source: Engineering handbook.pdf, page 2]')).toEqual([])
   })
 })

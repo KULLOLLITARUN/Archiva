@@ -137,7 +137,9 @@ export function buildEvidence(m) {
       page: s.page,
       type: fileType(s.filename),
       text: s.text || '',
-      truncated: (s.text || '').length >= 200,   // the API sends the first 200 characters
+      // Passages mark what was left out with their own "…". Conversations saved
+      // before that hold a passage's first 200 characters, cut without a mark.
+      truncated: (s.text || '').length === 200 && !s.text.endsWith('…'),
       rel,
       relLabel: REL_LABEL[rel],
     }
@@ -280,10 +282,14 @@ const STOP = new Set(('the a an and or of to in on for is are was were be been b
 
 const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}@._'-]*[\p{L}\p{N}]|[\p{L}\p{N}]/gu
 const norm = w => w.toLowerCase().replace(/[.,]/g, '')
+// Models write "Build-Clone-1" with look-alike hyphens, spaces and quotes, which
+// the document doesn't. One character for one, so positions still fit the text.
+const plain = t => t.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u00a0\u2002-\u200a\u202f\u3000]/g, ' ').replace(/\u2019/g, "'")
 
 export function highlight(text, answer) {
-  const answerWords = new Set((answer.match(WORD_RE) || []).map(norm))
-  const tokens = [...text.matchAll(WORD_RE)].map(t => ({ start: t.index, end: t.index + t[0].length, raw: t[0], w: norm(t[0]) }))
+  // File names in the citations aren't something the answer states.
+  const answerWords = new Set((plain(answer.replace(TAG_RE, ' ')).match(WORD_RE) || []).map(norm))
+  const tokens = [...plain(text).matchAll(WORD_RE)].map(t => ({ start: t.index, end: t.index + t[0].length, raw: t[0], w: norm(t[0]) }))
   const shared = tokens.map(t => answerWords.has(t.w))
   // Numbers, long words, and acronyms (ICICI, IFSC) are specific enough alone;
   // a lone digit ("1", a page or step number) is not.
@@ -295,7 +301,7 @@ export function highlight(text, answer) {
   while (i < tokens.length) {
     if (!shared[i]) { i++; continue }
     let j = i
-    while (j + 1 < tokens.length && shared[j + 1] && /^[\s,:;·-]*$/.test(text.slice(tokens[j].end, tokens[j + 1].start))) j++
+    while (j + 1 < tokens.length && shared[j + 1] && /^[\s,:;/·-]*$/.test(text.slice(tokens[j].end, tokens[j + 1].start))) j++
     const run = tokens.slice(i, j + 1)
     const content = run.filter(t => !STOP.has(t.w))
     if ((run.length >= 2 && content.length >= 1) || run.some(distinctive)) {

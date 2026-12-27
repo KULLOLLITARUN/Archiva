@@ -56,6 +56,7 @@ from chatbot.intent import detect_intent
 from agents.safety import safety_check
 from agents.worker import call_groq
 from agents.validator import validate
+from agents.evidence import supporting_excerpt
 from agents.loop import run_reflection_loop, build_labeled_context
 from monitor.logger import log_pipeline, get_stats
 
@@ -190,15 +191,29 @@ def _cited_chunks(answer: str, chunks: list) -> list:
 
 
 def _build_sources(chunks: list, answer: str = "") -> list:
-    return [
-        {
+    """
+    One source per section the model read, with the part of it that contains
+    what the answer states (see agents/evidence.py).
+
+    Search can find several pieces of the same section. The model was given
+    that section once (agents/loop.py _select_context_chunks), so it is one
+    source here too, not the same passage listed twice.
+    """
+    sources, seen = [], set()
+    for c in _cited_chunks(answer, chunks):
+        section_id = c["metadata"].get("parent_id")
+        if section_id and section_id in seen:
+            continue
+        seen.add(section_id)
+        sources.append({
             "filename": c["metadata"]["filename"],
             "page":     c["metadata"]["page"],
-            "text":     c["text"][:200],
+            # _context_text is what the model was shown, which is also what
+            # reflection.py and validator.py check the answer against.
+            "text":     supporting_excerpt(c.get("_context_text") or c["text"], answer, c["text"]),
             "score":    round(c["score"], 4),
-        }
-        for c in _cited_chunks(answer, chunks)
-    ]
+        })
+    return sources
 
 
 def _sample_for_suggestions(all_chunks: list, total: int = 30) -> list:
