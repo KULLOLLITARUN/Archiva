@@ -10,6 +10,7 @@ is skipped when Postgres isn't reachable. OCR itself is faked in most tests
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -51,16 +52,22 @@ def _truncate_tables():
 
 
 @pytest.fixture()
-def client(monkeypatch, tmp_path):
+def database(monkeypatch, tmp_path):
+    """Empty tables and a private upload folder, with no server running yet."""
     # Persisted uploads go to a temp dir so tests never write to uploaded_docs/.
     monkeypatch.setattr(main, "UPLOADED_DOCS_DIR", str(tmp_path))
     monkeypatch.setattr(ocr_jobs, "UPLOADED_DOCS_DIR", str(tmp_path))
     main.limiter.reset()   # slowapi counters are process-global; /upload allows 10/min
     pg.init_db()
     _truncate_tables()
+    yield
+    _truncate_tables()
+
+
+@pytest.fixture()
+def client(database):
     with TestClient(main.app) as c:
         yield c
-    _truncate_tables()
 
 
 def _fake_ocr(text=OCR_TEXT, gate=None):
@@ -88,6 +95,22 @@ def _wait_for(client, predicate, timeout=30):
             return body
         time.sleep(0.1)
     raise AssertionError(f"condition not met within {timeout}s; last /docs-loaded: {body}")
+
+
+def _wait_until_saved(file_id, timeout=30):
+    """
+    Wait until a scan is 'ready' in Postgres. /docs-loaded lists it as ready as
+    soon as it is searchable in memory; its row is written just after that, on
+    another thread, so checking the row straight away is a race.
+    """
+    deadline = time.time() + timeout
+    row = None
+    while time.time() < deadline:
+        row = pg.db_get_document(file_id)
+        if row is not None and row["status"] == "ready":
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"not saved as ready within {timeout}s; last row: {row}")
 
 
 def _upload_scan(client, pdf, name="scan.pdf"):
@@ -118,7 +141,7 @@ def test_scanned_pdf_upload_returns_processing_then_becomes_searchable(client, m
     gate.set()
     done = _wait_for(client, lambda b: b["total_files"] == 1)
     assert done["files"][0]["status"] == "ready" and done["files"][0]["chunk_count"] >= 1
-    assert pg.db_get_document(body["file_id"])["status"] == "ready"
+    _wait_until_saved(body["file_id"])
     assert not main.store.is_empty()
 
 
@@ -135,32 +158,39 @@ def test_scanned_pdf_is_really_ocrd_end_to_end(client, make_scanned_pdf):
 
 def test_ocr_result_survives_a_restart(client, monkeypatch, make_scanned_pdf):
     _use_fake_ocr(monkeypatch)
-    _upload_scan(client, make_scanned_pdf([["scan one"]]))
-    _wait_for(client, lambda b: b["total_files"] == 1)
+    body = _upload_scan(client, make_scanned_pdf([["scan one"]]))
+    _wait_until_saved(body["file_id"])
 
     with TestClient(main.app) as restarted:
         listed = restarted.get("/docs-loaded").json()
         assert listed["total_files"] == 1 and listed["files"][0]["status"] == "ready"
 
 
-def test_interrupted_ocr_is_resumed_on_restart(client, monkeypatch, make_scanned_pdf):
+def test_interrupted_ocr_is_resumed_on_restart(database, monkeypatch, make_scanned_pdf):
     """A 'processing' row plus its persisted upload (what a killed server leaves) finishes after restart."""
-    gate = threading.Event()   # never opened for the first "process": it never finishes
+    gate = threading.Event()   # closed until the test is over: the first server never finishes the job
     _use_fake_ocr(monkeypatch, gate=gate)
-    body = _upload_scan(client, make_scanned_pdf([["scan one"]]))
+    # Its own server, stopped before the next one starts. Left running, it would
+    # finish the job itself once the gate gives up waiting.
+    with TestClient(main.app) as first:
+        body = _upload_scan(first, make_scanned_pdf([["scan one"]]))
     assert pg.db_get_document(body["file_id"])["status"] == "processing"
 
-    # The old process "dies": its in-flight bookkeeping is gone and its lease
+    # The old process is dead: its in-flight bookkeeping is gone and its lease
     # stops being renewed. A fresh app instance (new worker id) whose OCR now
-    # works must take the job over once the lease has expired.
+    # works must take the job over once the lease has expired. Like any new
+    # process it has an OCR thread of its own; the old one is still stuck, and
+    # the job would only queue up behind it.
     ocr_jobs._running.clear()
     monkeypatch.setattr(ocr_jobs, "WORKER_ID", "replacement-worker")
+    monkeypatch.setattr(ocr_jobs, "_executor", ThreadPoolExecutor(max_workers=1))
     monkeypatch.setattr(ocr_jobs, "ocr_pdf", _fake_ocr())
     with pg.get_db() as db:
         db.execute("UPDATE documents SET ocr_heartbeat = now() - interval '1 hour'")
     with TestClient(main.app) as restarted:
         listed = _wait_for(restarted, lambda b: b["total_files"] == 1)
         assert listed["files"][0]["status"] == "ready"
+        _wait_until_saved(body["file_id"])
     gate.set()
 
 
