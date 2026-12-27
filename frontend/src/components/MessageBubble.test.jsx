@@ -73,6 +73,15 @@ describe('MessageBubble — answers', () => {
     expect(container.querySelector('.ans-foot')).toBeNull()
   })
 
+  it('shows the answered part when another part is not in the documents', () => {
+    const { container } = render(<MessageBubble docCount={4} message={botMessage({
+      content: 'It renews in March. The fee is Not found in the document. [Source: facts.pdf, page 3]',
+    })} />)
+    expect(container.querySelector('.ans--nf')).toBeNull()
+    expect(screen.getByText(/It renews in March/)).toBeInTheDocument()
+    expect(screen.getByText('Partly answered')).toBeInTheDocument()
+  })
+
   it('shows the waiting placeholder until the first token', () => {
     render(<MessageBubble message={botMessage({ content: '', streaming: true })} status="Searching your documents…" />)
     expect(screen.getByRole('status')).toHaveTextContent('Searching your documents…')

@@ -8,8 +8,17 @@
  *   - "passed_all_checks": every check passed on the accepted attempt.
  *   - "<reason>_max_attempts_reached": the best answer still failed <reason>;
  *     checks after that one never ran, so they are not listed as passed.
+ *   - "<reason>" alone: the answer failed <reason> and its retry crashed, so
+ *     the rejected answer came back.
  *   - "decomposed_N_subquestions": multi-hop; each sub-answer was reflected
- *     on separately, and failure_type is set if any of them failed.
+ *     on separately. "_unverified" is added when one came back without
+ *     passing, and failure_type is set if any failed or wasn't found.
+ * Only "passed_all_checks" is shown as passed. Any other reason, or none, is
+ * not: a reason this file doesn't know must never turn into a green label.
+ * An answer can also cover part of a question and say "Not found in the
+ * document" for the rest, or say so in its own words ("The document does not
+ * mention a penalty"). The checks then cover the answered part, and the
+ * panel says a part is missing instead of calling the answer grounded.
  * Why an earlier, rejected attempt failed is not reported, so the panel
  * says a draft was rejected without naming a reason it doesn't know.
  *
@@ -19,6 +28,7 @@
  */
 
 import { maskModel } from './brand.js'
+import { TAG_RE } from './citations.js'
 import { fileType } from './docs.js'
 
 export { fileType }
@@ -33,6 +43,8 @@ const FAILED_CHECK = {
   possible_contradiction: 'May contradict the source',
   answer_too_long: 'Answer longer than the check allows',
   answer_too_short: 'Answer too short to verify',
+  judge_fail: 'A second check found a claim the passages don’t support',
+  low_confidence: 'Confidence too low to accept',
 }
 
 const NOT_FOUND_REASONS = ['explicit_not_found', 'no_chunks_retrieved', 'no_results', 'answer_too_short_max_attempts']
@@ -47,10 +59,53 @@ export function isFailedAnswer(m) {
     || (m.content || '').trim().startsWith('Service temporarily unavailable')
 }
 
+const NOT_FOUND_RE = /not\s+found\s+in\s+the\s+documents?\b/i
+const saysNotFound = m => NOT_FOUND_RE.test(m.content || '')
+
+/** True when nothing was answered. The backend sends no sources with a
+ *  refusal, so the phrase next to sources is an answer with a part missing. */
 export function isNotFoundAnswer(m) {
   const reason = m.reflection_reason || ''
-  return (m.content || '').toLowerCase().includes('not found in the document')
-    || NOT_FOUND_REASONS.some(r => reason.startsWith(r))
+  return NOT_FOUND_REASONS.some(r => reason.startsWith(r)) || (saysNotFound(m) && !m.sources?.length)
+}
+
+// The same gap in the model's own words. It has to be the documents that lack
+// something: "The contract does not include support" is a fact from them.
+const DOCS = String.raw`(?:documents?|documentation|context|sources?|text|passages?|excerpts?)`
+const THE_DOCS = String.raw`(?:the|these|this|your|any|any of the)\s+(?:[a-z]+\s+){0,2}?${DOCS}\b`
+const NOT = String.raw`(?:do|does|did)(?:\s+not|n't)`
+const COVERS = '(?:mention|contain|state|specify|include|provide|say|cover|give|list|address|indicate)'
+const GAP_RE = new RegExp([
+  String.raw`\b${THE_DOCS}\s+${NOT}\s+(?:[a-z]+ly\s+)?${COVERS}\b`,
+  String.raw`\b${THE_DOCS}\s+(?:contains?|provides?|includes?|gives?|has|have|makes?)\s+no\s+(?:information|mention|details?|reference)\b`,
+  String.raw`(?:\bnot|n't)\s+(?:[a-z]+ly\s+)?(?:mentioned|stated|specified|provided|covered|included|given|listed|available|addressed|found)\s+(?:any\w+\s+)?(?:in|by)\s+${THE_DOCS}`,
+  String.raw`\bno\s+(?:information|mention|details?|reference)\b.*\b(?:in|by)\s+${THE_DOCS}`,
+].join('|'), 'i')
+
+const HEADING_RE = /^\s*\*\*.+\?\*\*\s*$/          // agents/loop.py's title over each sub-answer
+const CLAUSE_RE = /\s*;\s*|,\s+|\s+(?:and|but|while|whereas|however|although|though)\s+/i
+const STATES_RE = /\d|\b(?:is|are|was|were|has|have|will|must)\b/i
+const YES_NO_RE = /^\W*(?:yes|no)\W*$/i
+
+/** True when the answer covers part of the question and says the documents
+ *  lack the rest. An answer that only says so has no answered part. */
+function hasMissingPart(m) {
+  if (saysNotFound(m)) return true
+  const sentences = (m.content || '').split('\n').filter(line => !HEADING_RE.test(line)).join('\n')
+    .replace(TAG_RE, ' ').replace(/[*_`]/g, '').replace(/’/g, "'")
+    .split(/(?<=[.!?])\s+|\n+/)
+  let gap = false
+  let answered = false
+  for (const s of sentences) {
+    if (GAP_RE.test(s)) {
+      gap = true
+      // "It renews in March 2027, but the document does not mention a penalty."
+      answered ||= s.split(CLAUSE_RE).some(c => !GAP_RE.test(c) && STATES_RE.test(c))
+    } else if (/[\p{L}\p{N}]/u.test(s) && !YES_NO_RE.test(s)) {
+      answered = true
+    }
+  }
+  return gap && answered
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -131,6 +186,8 @@ export function buildEvidence(m) {
   const retried = attempts > 1
     ? [{ state: 'warn', label: `Earlier ${attempts > 2 ? 'drafts' : 'draft'} rejected, retried`, meta: plural(attempts, 'attempt') }]
     : []
+  const partial = hasMissingPart(m)
+  const missing = partial ? [{ state: 'warn', label: 'Part of the question isn’t in your documents' }] : []
   const flagged = m.flagged ? [{ state: 'warn', label: 'Flagged by the output validator' }] : []
   const confidence = typeof m.confidence === 'number' ? m.confidence : null
 
@@ -141,22 +198,42 @@ export function buildEvidence(m) {
       title: 'Best effort, not fully verified',
       note: `After ${plural(attempts, 'attempt')} the best answer still failed a check. Read it against the passages.`,
       confidence,
-      checks: [{ state: 'warn', label: FAILED_CHECK[base] || 'Failed a quality check' }, cites, ...flagged, modelCheck],
+      checks: [{ state: 'warn', label: FAILED_CHECK[base] || 'Failed a quality check' }, ...missing, cites, ...flagged, modelCheck],
       passages,
     }
   }
 
-  const multi = reason.match(/^decomposed_(\d+)_subquestions$/)
+  const multi = reason.match(/^decomposed_(\d+)_subquestions(_unverified)?$/)
   if (multi) {
-    const failed = m.failure_type && !['UNKNOWN', 'NONE'].includes(m.failure_type)
+    // A part the documents don't cover sets RETRIEVAL_FAILURE, but failed no check.
+    const noFailure = ['UNKNOWN', 'NONE', ...(partial ? ['RETRIEVAL_FAILURE'] : [])]
+    const failed = multi[2] || (m.failure_type && !noFailure.includes(m.failure_type))
     return {
-      kind: failed ? 'unverified' : 'grounded',
-      title: failed ? 'Partly verified' : 'Grounded answer',
+      kind: failed ? 'unverified' : partial ? 'partial' : 'grounded',
+      title: failed ? 'Partly verified' : partial ? 'Partly answered' : 'Grounded answer',
       note: `Split into ${multi[1]} sub-questions, each checked against its own sources.`,
       confidence,
       checks: [
-        failed ? { state: 'warn', label: 'A sub-answer failed a check' } : { state: 'ok', label: 'Every sub-answer passed its checks' },
-        cites, ...flagged, modelCheck,
+        failed ? { state: 'warn', label: 'A sub-answer failed a check' }
+          : { state: 'ok', label: partial ? 'Every part that was answered passed its checks' : 'Every sub-answer passed its checks' },
+        ...missing, cites, ...flagged, modelCheck,
+      ],
+      passages,
+    }
+  }
+
+  if (reason !== 'passed_all_checks') {
+    const reported = reason !== '' && reason !== 'not_reflected'
+    return {
+      kind: 'unverified',
+      title: reported ? 'Best effort, not fully verified' : 'Not verified',
+      note: reported
+        ? 'This answer failed a check and no better one was produced. Read it against the passages.'
+        : 'No check results were reported for this answer. Read it against the passages.',
+      confidence: reported ? confidence : null,
+      checks: [
+        { state: 'warn', label: reported ? FAILED_CHECK[reason] || 'Failed a quality check' : 'Checks not reported' },
+        ...missing, cites, ...flagged, modelCheck,
       ],
       passages,
     }
@@ -168,6 +245,16 @@ export function buildEvidence(m) {
     { state: 'ok', label: 'No contradictions found' },
     { state: 'ok', label: 'Wording matches the passages' },
   ]
+  if (partial) {
+    return {
+      kind: 'partial',
+      title: 'Partly answered',
+      note: 'Part of the question isn’t in your documents. The part that was answered passed every check.',
+      confidence,
+      checks: [...missing, ...retried, ...passed, ...flagged, modelCheck],
+      passages,
+    }
+  }
   return {
     kind: retried.length ? 'healed' : 'grounded',
     title: retried.length ? 'Grounded after self-healing' : 'Grounded answer',

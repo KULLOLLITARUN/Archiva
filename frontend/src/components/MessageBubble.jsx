@@ -19,6 +19,7 @@ const ICON = { size: 13, strokeWidth: 2, className: 'ico ico-sm', 'aria-hidden':
 const STATUS_PILL = {
   grounded: { cls: 'pill-ok', Icon: Check, label: 'Grounded' },
   healed: { cls: 'pill-heal', Icon: RefreshCw, label: 'Self-healed' },
+  partial: { cls: 'pill-heal', Icon: AlertTriangle, label: 'Partly answered' },
   unverified: { cls: 'pill-heal', Icon: AlertTriangle, label: 'Not fully verified' },
 }
 

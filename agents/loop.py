@@ -370,6 +370,7 @@ def _merge_sub_results(sub_results: List[tuple]) -> Dict:
 
     max_attempts = 0
     any_reflected = False
+    unverified = False
     total_retrieval_ms = 0
     total_tokens = 0
     min_confidence = 1.0
@@ -392,6 +393,11 @@ def _merge_sub_results(sub_results: List[tuple]) -> Dict:
         if model not in models_used:
             models_used.append(model)
         failure_types.append(result.get("failure_type", "UNKNOWN"))
+        # A part the documents don't cover failed no check: refusing it was
+        # right. failure_type can't say so, it is RETRIEVAL_FAILURE either way.
+        reason = result.get("reflection_reason", "")
+        refused = result["answer"].strip() == _NOT_FOUND_ANSWER or reason == "dependency_unresolved"
+        unverified = unverified or not (refused or reason == "passed_all_checks")
         healing_actions.append(result.get("healing_action", "NONE"))
 
         max_attempts = max(max_attempts, result.get("attempts", 1))
@@ -411,7 +417,7 @@ def _merge_sub_results(sub_results: List[tuple]) -> Dict:
         "model_used":           "+".join(models_used) if models_used else "none",
         "attempts":             max_attempts,
         "reflected":            any_reflected,
-        "reflection_reason":    f"decomposed_{len(sub_results)}_subquestions",
+        "reflection_reason":    f"decomposed_{len(sub_results)}_subquestions" + ("_unverified" if unverified else ""),
         "confidence":           round(min_confidence, 3),
         "search_queries":       all_search_queries,
         "failure_type":         distinct_failures[0] if distinct_failures else "UNKNOWN",

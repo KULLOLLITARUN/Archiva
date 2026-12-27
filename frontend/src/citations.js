@@ -10,7 +10,7 @@
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 
-const TAG_RE = /[ \t]*[[【]\s*Source:([^\]】]*)[\]】]/gi
+export const TAG_RE = /[ \t]*[[【]\s*Source:([^\]】]*)[\]】]/gi
 // A citation still streaming in ("[Sou", "[Source: Azu") has no closing
 // bracket yet and would flash on screen before being replaced.
 const OPEN_TAG_TAIL_RE = /[ \t]*[[【]\s*([A-Za-z]{0,6}:?[^\]】]{0,200})$/

@@ -111,6 +111,20 @@ def test_merge_reflection_reason_reports_subquestion_count():
     assert merged["reflection_reason"] == "decomposed_3_subquestions"
 
 
+def test_merge_says_when_a_part_came_back_without_passing_its_checks():
+    passed = ("a?", _result("Answer A", ["c1"], confidence=0.9))
+    for reason in ("ungrounded_numbers_max_attempts_reached", "passed_all_checks_max_attempts_reached", "judge_fail"):
+        rejected = ("b?", {**_result("Answer B", ["c2"], confidence=0.3), "reflection_reason": reason})
+        assert loop._merge_sub_results([passed, rejected])["reflection_reason"] == "decomposed_2_subquestions_unverified"
+
+
+def test_merge_does_not_count_a_part_the_documents_lack_as_a_failed_check():
+    passed = ("a?", _result("Answer A", ["c1"], confidence=0.9))
+    missing = ("b?", loop._not_found_result(0, False, "explicit_not_found", []))
+    skipped = ("c?", {**loop._not_found_result(0, False, "dependency_unresolved", []), "answer": "Could not answer this step"})
+    assert loop._merge_sub_results([passed, missing, skipped])["reflection_reason"] == "decomposed_3_subquestions"
+
+
 def test_merge_attempts_is_the_max_across_subanswers():
     sub_results = [
         ("q1", _result("a1", ["c1"], confidence=0.9, attempts=1)),

@@ -39,11 +39,99 @@ describe('buildEvidence', () => {
     expect(labels(ev)).not.toContain('ok:Numbers match the source')
   })
 
+  it.each([
+    ['ungrounded_numbers', 'A number in the answer is not in the source'],
+    ['possible_contradiction', 'May contradict the source'],
+    ['judge_fail', 'A second check found a claim the passages don’t support'],
+    ['low_confidence', 'Confidence too low to accept'],
+    ['a_reason_added_later', 'Failed a quality check'],
+  ])('does not call a rejected answer grounded when its retry crashed (%s)', (reason, label) => {
+    for (const attempts of [1, 2]) {
+      const ev = buildEvidence({ ...base, attempts, reflection_reason: reason, confidence: 0 })
+      expect(ev.kind).toBe('unverified')
+      expect(ev.note).not.toMatch(/passed/i)
+      expect(labels(ev)).toEqual([`warn:${label}`, 'ok:Cites its sources', 'info:Answered by Archiva Swift'])
+    }
+  })
+
+  it.each(['not_reflected', undefined])('does not claim checks nobody reported (%s)', reason => {
+    const ev = buildEvidence({ ...base, reflection_reason: reason, confidence: 1 })
+    expect(ev.kind).toBe('unverified')
+    expect(ev.confidence).toBeNull()
+    expect(labels(ev)[0]).toBe('warn:Checks not reported')
+    expect(labels(ev)).not.toContain('ok:Numbers match the source')
+  })
+
   it('shows a refusal with no ring and no passages', () => {
     const ev = buildEvidence({ ...base, content: 'Not found in the document.', reflection_reason: 'explicit_not_found', confidence: 0, sources: [] })
     expect(ev.kind).toBe('notfound')
     expect(ev.confidence).toBeNull()
     expect(ev.passages).toEqual([])
+  })
+
+  describe('an answer with a part missing', () => {
+    const partial = { ...base, content: `${base.content} The IFSC code is Not found in the document.` }
+
+    it('is shown as partly answered, not as a refusal or as grounded', () => {
+      const ev = buildEvidence(partial)
+      expect(ev.kind).toBe('partial')
+      expect(ev.passages).toHaveLength(2)
+      expect(labels(ev)[0]).toBe('warn:Part of the question isn’t in your documents')
+      expect(labels(ev)).toContain('ok:Numbers match the source')
+    })
+
+    it('keeps the answered parts of a multi-part question', () => {
+      const content = '**Which bank?**\nICICI.\n\n**What is the IFSC code?**\nNot found in the document.'
+      const split = { ...base, content, reflection_reason: 'decomposed_2_subquestions', failure_type: 'RETRIEVAL_FAILURE' }
+      const ev = buildEvidence(split)
+      expect(ev.kind).toBe('partial')   // refusing the missing part is not a failed check
+      expect(ev.passages).toHaveLength(2)
+      expect(labels(ev)).toContain('warn:Part of the question isn’t in your documents')
+      expect(labels(ev)).toContain('ok:Every part that was answered passed its checks')
+      expect(buildEvidence({ ...split, failure_type: 'UNKNOWN' }).kind).toBe('partial')
+
+      for (const failed of [{ failure_type: 'HALLUCINATION' }, { reflection_reason: 'decomposed_2_subquestions_unverified' }]) {
+        const bad = buildEvidence({ ...split, ...failed })
+        expect(bad.kind).toBe('unverified')
+        expect(labels(bad)).toContain('warn:A sub-answer failed a check')
+      }
+    })
+
+    // The first two are from a live run, and were labelled "Grounded answer".
+    it.each([
+      'The Northwind Systems contract renews on **15 March 2027**.  \nThe document does not provide any information about an early termination penalty.  \n\n[Source: vendor_contracts.txt, page 1]',
+      'Employees accrue **20 days of paid vacation per year**.  \nStock‑option information is not provided in the available documents.  \n\n[Source: hr_policy.txt, page 1]',
+      'It renews on 15 March 2027, but the provided context doesn’t mention a penalty. [Source: vendor_contracts.txt, page 1]',
+      'The account manager is Priya Raman. There is no information about a late fee in the documents.',
+      '**When does it renew?**\n15 March 2027.\n\n**What is the penalty?**\nThe document contains no mention of a penalty.',
+    ])('recognises a missing part in the model’s own words: %s', content => {
+      const ev = buildEvidence({ ...base, content })
+      expect(ev.kind).toBe('partial')
+      expect(labels(ev)[0]).toBe('warn:Part of the question isn’t in your documents')
+      // With no sources it must stay an answer: a refusal replaces its text.
+      expect(buildEvidence({ ...base, content, sources: [] }).kind).toBe('partial')
+    })
+
+    it.each([
+      ['a fact about something else', 'The contract does not include support, and refunds are not provided in cash.'],
+      ['a "no" answer', 'No. The Specialized VM method does **not** run Sysprep; it never modifies the source VM. [Source: vm_cloning_runbook.txt, page 1]'],
+      ['an event that did not happen', 'If an alert isn’t acknowledged within 15 minutes, it escalates to the secondary on‑call engineer.'],
+      ['a missing answer with nothing else', 'No. The document does not mention stock options. [Source: hr_policy.txt, page 1]'],
+      ['only missing answers', '**What is the fee?**\nThe document does not state a fee.\n\n**Who is the CEO?**\nThe CEO is not mentioned in the document.'],
+    ])('does not claim a part is missing for %s', (_, content) => {
+      expect(buildEvidence({ ...base, content }).kind).not.toBe('partial')
+    })
+
+    it('is still a refusal when no part was answered', () => {
+      const content = '**Which bank?**\nNot found in the document.\n\n**Which branch?**\nNot found in the document.'
+      expect(buildEvidence({ ...base, content, reflection_reason: 'decomposed_2_subquestions', failure_type: 'RETRIEVAL_FAILURE', sources: [] }).kind).toBe('notfound')
+    })
+
+    it('does not claim the answered part passed when it failed a check', () => {
+      const ev = buildEvidence({ ...partial, attempts: 3, reflection_reason: 'possible_contradiction_max_attempts_reached' })
+      expect(ev.kind).toBe('unverified')
+      expect(labels(ev)).toContain('warn:Part of the question isn’t in your documents')
+    })
   })
 
   it('flags an answer the output validator flagged', () => {
@@ -56,6 +144,9 @@ describe('buildEvidence', () => {
     expect(ok.note).toMatch(/2 sub-questions/)
     const bad = buildEvidence({ ...base, reflection_reason: 'decomposed_2_subquestions', failure_type: 'HALLUCINATION' })
     expect(bad.kind).toBe('unverified')
+    // Below the confidence floor there is no failure_type, only the suffix.
+    const unsure = buildEvidence({ ...base, reflection_reason: 'decomposed_2_subquestions_unverified', failure_type: 'UNKNOWN' })
+    expect(unsure.kind).toBe('unverified')
   })
 
   it('numbers passages and ranks relevance against the best one', () => {

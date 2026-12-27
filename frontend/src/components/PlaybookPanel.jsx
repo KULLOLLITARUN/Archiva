@@ -52,6 +52,7 @@ const STEPS = [
 const PILLS = [
   { cls: 'pill-ok', Icon: Check, label: 'Grounded', desc: 'passed every check on the first attempt.' },
   { cls: 'pill-heal', Icon: RefreshCw, label: 'Self-healed', desc: 'a first draft failed a check, so it was retried before you saw it.' },
+  { cls: 'pill-heal', Icon: AlertTriangle, label: 'Partly answered', desc: 'part of the question isn’t in your documents. The part that was answered passed every check.' },
   { cls: 'pill-heal', Icon: AlertTriangle, label: 'Not fully verified', desc: 'the best answer still failed a check after retrying. Read it against the passages.' },
 ]
 
