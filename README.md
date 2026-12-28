@@ -10,7 +10,7 @@ failures before ever returning an answer.
 > service. See [Known Limitations](#known-limitations-deliberate-not-oversights)
 > before deploying it anywhere other endpoints can reach.
 
-CI: the full test suite (634 tests) runs on every push/PR via
+CI: the full test suite (639 tests) runs on every push/PR via
 `.github/workflows/tests.yml`, including a real Postgres service — no
 Groq API key required, every LLM call in the suite is mocked.
 
@@ -244,7 +244,7 @@ rag_agentic/
 │   ├── run_answer_eval.py      end-to-end answer quality (live Groq calls)
 │   ├── golden_queries.json, answer_baseline.json, fixtures/
 │
-├── tests/                  ← 634 tests, unit + HTTP integration + Postgres
+├── tests/                  ← 639 tests, unit + HTTP integration + Postgres
 ├── .github/workflows/       ← CI (runs a Postgres service too)
 │
 └── frontend/                ← React + Vite UI
@@ -260,9 +260,9 @@ rag_agentic/
 | POST   | `/chat/stream` | Same, streamed via SSE |
 | POST   | `/upload` | Upload a document (`.txt/.pdf/.docx/.md/.csv/.html`) |
 | DELETE | `/files/{file_id}` | Remove a file and its chunks |
-| GET    | `/docs-loaded` | List loaded files + chunk counts (`ocr: true` for scans) |
+| GET    | `/docs-loaded` | List loaded files + chunk counts + opening text (`ocr: true` for scans) |
 | POST   | `/reload` | Re-index everything in `test_docs/` |
-| GET    | `/suggestions` | LLM-generated topic cards from loaded documents |
+| GET    | `/suggestions` | LLM-generated questions from loaded documents, with the file each is about |
 | GET    | `/stats` | Pipeline stats (model usage, latency, failure types) |
 | GET    | `/health` | System status + configured models |
 | GET    | `/conversations` | Recent conversations, newest first (each keeps its last 10 turns) |
@@ -337,7 +337,7 @@ explanations. The most commonly tuned:
 
 ```bash
 pip install -r requirements.txt   # includes pytest
-pytest -v                          # 634 tests, no API key needed
+pytest -v                          # 639 tests, no API key needed
 python eval/run_eval.py            # retrieval-quality report (BM25 + hybrid/dense)
 ```
 

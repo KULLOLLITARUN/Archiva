@@ -53,8 +53,9 @@ design first, then correctness/testing rigor, then polish).
   total?"-style questions, and a retrieval-quality regression eval harness.
 
 - Designed and shipped a full frontend visual identity from scratch — a
-  WCAG-AA-contrast-verified light editorial color system, custom SVG brand
-  mark, and Fraunces/Inter typography pairing — replacing a generic
+  WCAG-AA-contrast-verified color system in light and dark, a CSS-only 3D
+  stack of the user's own document pages, custom SVG brand mark, and
+  Schibsted Grotesk/STIX Two Text typography pairing — replacing a generic
   AI-template look with a deliberate, accessible design system.
 
 ---
