@@ -10,6 +10,9 @@ import pytest
 # models on a background thread - slow and pointless for tests. Set before the
 # app (and config) are imported.
 os.environ.setdefault("WARM_UP_ON_START", "false")
+# The developer's .env may have Docling switched on; a test that uploads a PDF
+# must not start the real thing. Set, not removed: .env fills in what is missing.
+os.environ["DOCLING_DIR"] = ""
 
 
 def _database_is_disposable(url: str) -> bool:

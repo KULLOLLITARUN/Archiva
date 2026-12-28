@@ -104,7 +104,9 @@ def read_with_docling(path: str, max_pages: int, on_progress: Callable[[int, int
     """
     global _process
     quiet = subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    with tempfile.TemporaryDirectory(prefix="archiva-docling-") as folder:
+    # Windows can keep the files of a program that was just ended in use for a
+    # moment. A folder left in Temp is better than an error in place of the result.
+    with tempfile.TemporaryDirectory(prefix="archiva-docling-", ignore_cleanup_errors=True) as folder:
         output, log_path = os.path.join(folder, "output.json"), os.path.join(folder, "log.txt")
         command = reader_command(DOCLING_DIR, path, output, "--max-pages", str(max_pages))
         stalled = threading.Event()

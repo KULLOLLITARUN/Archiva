@@ -4,6 +4,7 @@ are faked; the tests that start a real program use a tiny one instead of Docling
 
 import asyncio
 import os
+import shutil
 import sys
 import time
 
@@ -324,6 +325,29 @@ def test_program_is_stopped_when_the_job_is_cancelled(monkeypatch, tmp_path):
     with pytest.raises(docling_jobs.Cancelled):
         docling_jobs.read_with_docling("in.pdf", 9, cancel)
     assert time.monotonic() - started < 20 and docling_jobs._process is None
+
+
+def test_a_log_file_still_in_use_does_not_turn_a_stop_into_a_failure(monkeypatch, tmp_path):
+    # Windows: a program just ended can hold its files a moment longer, and the
+    # folder can't be deleted. A stopped job marked 'failed' is never read again.
+    _program(monkeypatch, tmp_path, "import time\nprint('{\"done\": 1, \"total\": 9}', flush=True)\ntime.sleep(60)")
+    command, held = docling_jobs.reader_command, []
+
+    def remember_folder(folder, *args):
+        held.append(os.path.join(os.path.dirname(args[1]), "log.txt"))
+        return command(folder, *args)
+
+    def cancel(done, total):
+        held.append(open(held[0], "rb"))
+        raise docling_jobs.Cancelled()
+
+    monkeypatch.setattr(docling_jobs, "reader_command", remember_folder)
+    try:
+        with pytest.raises(docling_jobs.Cancelled):
+            docling_jobs.read_with_docling("in.pdf", 9, cancel)
+    finally:
+        held[1].close()
+        shutil.rmtree(os.path.dirname(held[0]), ignore_errors=True)
 
 
 def test_program_that_hangs_is_stopped(monkeypatch, tmp_path):
