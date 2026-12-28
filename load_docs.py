@@ -14,6 +14,7 @@ import sys
 import uuid
 from pathlib import Path
 
+import config  # noqa: F401  (first: it loads .env, and db.postgres reads DATABASE_URL on import)
 from db.postgres import init_db
 from db.store_sync import load_store_from_postgres, sync_file_to_postgres
 from ingestion.chunker import chunk_document
