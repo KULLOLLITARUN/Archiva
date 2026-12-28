@@ -276,3 +276,26 @@ def test_call_groq_does_not_sleep_after_final_attempt(monkeypatch):
     assert call_groq("model-x", "system prompt", "user query") == worker.SERVICE_UNAVAILABLE_ANSWER
     # Waits between attempts 1→2 and 2→3 only; nothing left to retry after the third.
     assert len(clock.sleeps) == worker._MAX_RETRIES - 1
+
+
+# ── a model that is out of requests is remembered ─────────────────────────────
+
+def test_a_model_that_hit_its_daily_limit_is_reported_as_limited_until_it_resets(monkeypatch):
+    # "14m24s" is a daily limit: too long to wait out, so the caller needs to
+    # know it can ask the other model, which has its own limit.
+    monkeypatch.setattr(worker, "_limited_until", {})
+    client = _FakeClient(plan=[_hinted_rate_limit_error("14m24s")] * 3)
+    clock = _install(monkeypatch, _RealManagerWithFakeClients({"only-key": client}))
+
+    assert call_groq("model-x", "system prompt", "user query") == worker.SERVICE_UNAVAILABLE_ANSWER
+    assert worker.is_rate_limited("model-x") and not worker.is_rate_limited("model-y")
+    clock.now += 14 * 60 + 25
+    assert not worker.is_rate_limited("model-x")
+
+
+def test_an_outage_is_not_mistaken_for_a_limit(monkeypatch):
+    monkeypatch.setattr(worker, "_limited_until", {})
+    client = _FakeClient(plan=[ConnectionError("no network")] * 3)
+    _install(monkeypatch, _RealManagerWithFakeClients({"only-key": client}))
+    assert call_groq("model-x", "system prompt", "user query") == worker.SERVICE_UNAVAILABLE_ANSWER
+    assert not worker.is_rate_limited("model-x")

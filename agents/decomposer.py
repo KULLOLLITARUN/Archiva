@@ -39,7 +39,7 @@ import re
 from typing import Dict, List, Optional, Set, Tuple
 
 from config import GROQ_FAST
-from llm.groq_manager import groq_manager, light_completion_params
+from llm.groq_manager import groq_manager, light_completion
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -248,14 +248,13 @@ def decompose_query(query: str) -> List[str]:
     """
     try:
         _, client = groq_manager.get_client()
-        response = client.chat.completions.create(
-            model=GROQ_FAST,
+        response = light_completion(
+            client, GROQ_FAST,
             messages=[
                 {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user", "content": query},
             ],
-            temperature=_TEMPERATURE,
-            **light_completion_params(GROQ_FAST, _MAX_TOKENS),
+            temperature=_TEMPERATURE, max_tokens=_MAX_TOKENS,
         )
         raw = (response.choices[0].message.content or "").strip()
         raw = re.sub(r"```(?:json)?|```", "", raw).strip()
@@ -417,14 +416,13 @@ def resolve_dependent_query(
         context = f"Original full question: {original_query}\n\n{context}"
     try:
         _, client = groq_manager.get_client()
-        response = client.chat.completions.create(
-            model=GROQ_FAST,
+        response = light_completion(
+            client, GROQ_FAST,
             messages=[
                 {"role": "system", "content": _RESOLVE_PROMPT},
                 {"role": "user", "content": f"{context}\n\nStep to rewrite: {sub_query}"},
             ],
-            temperature=_TEMPERATURE,
-            **light_completion_params(GROQ_FAST, _RESOLVE_MAX_TOKENS),
+            temperature=_TEMPERATURE, max_tokens=_RESOLVE_MAX_TOKENS,
         )
         rewritten = " ".join(normalize_llm_text(response.choices[0].message.content or "").split()).strip("\"' ")
         if rewritten and not _PLACEHOLDER_RE.search(rewritten):

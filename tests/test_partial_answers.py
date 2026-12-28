@@ -142,5 +142,5 @@ def test_the_judge_is_not_asked_to_support_the_missing_part(monkeypatch):
     judged = []
     monkeypatch.setattr(loop, "JUDGE_CONFIDENCE_THRESHOLD", 1.1)   # always consult the judge
     _run_loop(monkeypatch, f"{RENEWS}. The penalty fee is Not found in the document.",
-              judge=lambda q, answer, chunks: judged.append(answer) or {"faithful": True, "reason": "judge_pass"})
+              judge=lambda q, answer, *rest: judged.append(answer) or {"faithful": True, "reason": "judge_pass"})
     assert judged == [f"{RENEWS}."]

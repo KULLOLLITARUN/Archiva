@@ -200,6 +200,15 @@ SUGGESTION_CE_TOP_N   = int(os.getenv("SUGGESTION_CE_TOP_N", 5))
 
 ROUTER_LONG_QUERY = 20
 
+# Best reranker score needed before the fast model may write the answer.
+# Measured on eval/public_cases.json, December 2026: questions in everyday words
+# score far lower than ones that reuse the document's wording (median about -1
+# against 6), so 3.0 still sent 59 of 68 to the strong model. The fast model
+# gave the right facts for all 16 answerable questions tried between -4 and 3,
+# so -2 keeps a margin and shares the work between the two daily limits.
+# Set very high (e.g. 999) to always use the strong model.
+ROUTER_FAST_MIN_SCORE = float(os.getenv("ROUTER_FAST_MIN_SCORE", -2.0))
+
 # ── Memory persistence ────────────────────────────────────────────────────────
 
 PERSIST_MEMORY = os.getenv("PERSIST_MEMORY", "true").lower() != "false"

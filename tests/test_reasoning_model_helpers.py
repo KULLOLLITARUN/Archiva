@@ -9,10 +9,14 @@ Also covers the typographic look-alikes such models emit (non-breaking
 hyphens in identifiers) that made a rewritten search query miss the document.
 """
 
+import httpx
+from groq import RateLimitError
+
 import agents.decomposer as decomposer
 import agents.judge as judge
 import agents.query_rewriter as query_rewriter
 from agents.decomposer import _compact, normalize_llm_text, resolve_dependent_query
+from config import GROQ_FAST, GROQ_STRONG
 from llm.groq_manager import light_completion_params
 
 
@@ -93,7 +97,7 @@ def test_query_rewriter_requests_low_reasoning_effort(monkeypatch):
 
 def test_judge_requests_low_reasoning_effort(monkeypatch):
     sent = _patch(monkeypatch, judge, "YES")
-    judge.judge_faithfulness("q", "an answer", [{"text": "context"}])
+    judge.judge_faithfulness("q", "an answer", "context")
     assert sent[0]["extra_body"] == {"reasoning_effort": "low"} and sent[0]["max_tokens"] >= 600
 
 
@@ -101,18 +105,18 @@ def test_judge_requests_low_reasoning_effort(monkeypatch):
 
 def test_judge_treats_an_empty_reply_as_error_not_unfaithful(monkeypatch):
     _patch(monkeypatch, judge, "")
-    verdict = judge.judge_faithfulness("q", "a perfectly good answer", [{"text": "context"}])
+    verdict = judge.judge_faithfulness("q", "a perfectly good answer", "context")
     assert verdict == {"faithful": True, "reason": "judge_error"}
 
 
 def test_judge_still_reports_a_real_no(monkeypatch):
     _patch(monkeypatch, judge, "NO")
-    assert judge.judge_faithfulness("q", "a", [{"text": "c"}])["faithful"] is False
+    assert judge.judge_faithfulness("q", "a", "c")["faithful"] is False
 
 
 def test_judge_still_reports_a_real_yes(monkeypatch):
     _patch(monkeypatch, judge, "YES")
-    assert judge.judge_faithfulness("q", "a", [{"text": "c"}])["faithful"] is True
+    assert judge.judge_faithfulness("q", "a", "c")["faithful"] is True
 
 
 # ── look-alike characters ───────────────────────────────────────────────────────
@@ -191,3 +195,47 @@ def test_heading_uses_generic_wording_for_the_paste_in_fallback():
     answers = {1: "Disk-Clone-1"}
     pasted = _mechanical_resolve("What region must {1} be in?", answers)
     assert step_heading("What region must {1} be in?", pasted, answers) == "What region must the answer to step 1 be in?"
+
+
+# ── a helper call that hits a limit asks the other model ──────────────────────
+# Groq allows each model 10 requests a minute. The planner gave up when the fast
+# model was at that limit, so a two-step question was answered as one step and
+# came back "Not found" (found by the answer eval once the fast model also wrote
+# answers).
+
+class _LimitedCompletions:
+    def __init__(self, limited, content, sink):
+        self._limited, self._content, self._sink = limited, content, sink
+
+    def create(self, **kwargs):
+        self._sink.append(kwargs["model"])
+        if kwargs["model"] in self._limited:
+            request = httpx.Request("POST", "https://api.groq.com")
+            raise RateLimitError("429", response=httpx.Response(429, request=request), body=None)
+        return _Resp(self._content)
+
+
+def _limit(monkeypatch, limited, content):
+    asked = []
+    client = type("Client", (), {"chat": type("Chat", (), {"completions": _LimitedCompletions(limited, content, asked)})()})()
+    monkeypatch.setattr(decomposer.groq_manager, "get_client", lambda: ("key", client))
+    return asked
+
+
+def test_the_planner_asks_the_other_model_when_the_fast_one_is_limited(monkeypatch):
+    asked = _limit(monkeypatch, {GROQ_FAST}, '["Who supplies Cygnus?", "When does {1} renew?"]')
+    assert decomposer.decompose_query("Who supplies Cygnus, and when do they renew?") == [
+        "Who supplies Cygnus?", "When does {1} renew?"]
+    assert asked == [GROQ_FAST, GROQ_STRONG]
+
+
+def test_the_judge_asks_the_other_model_when_its_own_is_limited(monkeypatch):
+    asked = _limit(monkeypatch, {GROQ_STRONG}, "NO")
+    assert judge.judge_faithfulness("q", "a", "c", GROQ_FAST)["reason"] == "judge_fail"
+    assert asked == [GROQ_STRONG, GROQ_FAST]
+
+
+def test_a_helper_still_falls_back_when_both_models_are_limited(monkeypatch):
+    _limit(monkeypatch, {GROQ_FAST, GROQ_STRONG}, "unused")
+    assert decomposer.decompose_query("Who supplies Cygnus?") == ["Who supplies Cygnus?"]
+    assert judge.judge_faithfulness("q", "a", "c", GROQ_FAST)["reason"] == "judge_error"

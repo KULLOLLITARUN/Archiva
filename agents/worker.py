@@ -19,7 +19,7 @@ there is no token-streaming Groq call here.
 """
 
 import time
-from typing import Optional
+from typing import Dict, Optional
 
 from groq import RateLimitError, APIStatusError
 
@@ -43,6 +43,17 @@ _MAX_HINT_WAIT_S = 12.0
 # Groq's hint is when the window *starts* to free up; a little slack avoids
 # landing a hair early and burning an attempt on a second 429.
 _HINT_MARGIN_S   = 0.5
+
+# Model ID -> monotonic time its limit resets, for models that ran out of
+# requests or tokens for longer than is worth waiting. Groq limits each model
+# separately, so agents/loop.py asks the other one meanwhile.
+_limited_until: Dict[str, float] = {}
+_DEFAULT_LIMIT_S = 60.0     # a full per-minute window, when the error carries no hint
+
+
+def is_rate_limited(model_id: str) -> bool:
+    """True while *model_id* is known to be out of requests or tokens."""
+    return time.monotonic() < _limited_until.get(model_id, 0.0)
 
 
 # ── Prompt builder ─────────────────────────────────────────────────────────────
@@ -206,5 +217,7 @@ def call_groq(model_id: str, prompt: str, query: str) -> str:
             )
             time.sleep(wait)
 
+    if isinstance(last_exc, RateLimitError):
+        _limited_until[model_id] = time.monotonic() + (retry_after_seconds(last_exc) or _DEFAULT_LIMIT_S)
     print(f"  [ERR]  [worker] Groq permanently failed after {_MAX_RETRIES} attempts: {last_exc}")
     return SERVICE_UNAVAILABLE_ANSWER

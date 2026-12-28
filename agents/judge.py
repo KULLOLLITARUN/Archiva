@@ -5,25 +5,26 @@ Called as an optional second-pass check in loop.py when the heuristic
 reflection passes but confidence is still below MEDIUM_CONFIDENCE_THRESHOLD.
 
 Design principles:
-  - Uses GROQ_FAST (small model, cheap) with a strict yes/no prompt.
+  - Asks a different model from the one that wrote the answer, with a strict
+    yes/no prompt.
+  - Shows it exactly what that model read, and the whole answer. Checking
+    against an extract means judging support the judge was never shown.
   - Max 20 output tokens — we only need "YES" or "NO".
   - Returns a simple dict: {"faithful": bool, "reason": str}.
   - Never raises — any failure returns {"faithful": True, ...} so the loop
     proceeds rather than blocking on a judge error.
-  - Zero side effects: pure function on (query, answer, chunks).
+  - Zero side effects: pure function on (query, answer, context).
 """
 
-from typing import Dict, List
+from typing import Dict
 
-from config import GROQ_FAST
-from llm.groq_manager import groq_manager, light_completion_params
+from config import GROQ_FAST, GROQ_STRONG
+from llm.groq_manager import groq_manager, light_completion
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
 _MAX_TOKENS: int     = 20
 _TEMPERATURE: float  = 0.0       # fully deterministic
-_CONTEXT_CHARS: int  = 800       # max chars of chunk text to include in prompt
-_ANSWER_CHARS: int   = 400       # max chars of answer to include
 
 _SYSTEM_PROMPT = (
     "You are a strict factual grounding checker. "
@@ -37,18 +38,32 @@ _SYSTEM_PROMPT = (
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+def _checker_for(answered_by: str) -> str:
+    """
+    The model that checks an answer written by *answered_by*.
+
+    A different one. Groq counts tokens per minute for each model, and the
+    context sent twice within a minute can pass that limit; the call would fail
+    and the answer would be waved through as "judge_error". A model is also a
+    poor critic of its own answer.
+    """
+    return GROQ_STRONG if answered_by == GROQ_FAST else GROQ_FAST
+
+
 def judge_faithfulness(
     query: str,
     answer: str,
-    chunks: List[dict],
+    context: str,
+    answered_by: str = "",
 ) -> Dict:
     """
-    Ask the LLM to verify that every claim in *answer* is grounded in *chunks*.
+    Ask the LLM to verify that every claim in *answer* is grounded in *context*.
 
     Args:
-        query:   The user query (for context).
-        answer:  The generated answer to check.
-        chunks:  Retrieved/reranked source chunks.
+        query:       The user query (for context).
+        answer:      The generated answer to check.
+        context:     The labelled source text the answer was written from.
+        answered_by: Model ID that wrote the answer; another one checks it.
 
     Returns:
         {
@@ -56,27 +71,22 @@ def judge_faithfulness(
             "reason":   str,    # "judge_pass" | "judge_fail" | "judge_error"
         }
     """
-    context_text = " ".join(
-        c.get("text", "") for c in chunks
-    )[:_CONTEXT_CHARS]
-
     user_message = (
         f"QUESTION: {query}\n\n"
-        f"CONTEXT:\n{context_text}\n\n"
-        f"ANSWER:\n{answer[:_ANSWER_CHARS]}\n\n"
+        f"CONTEXT:\n{context}\n\n"
+        f"ANSWER:\n{answer}\n\n"
         "Is the ANSWER fully supported by the CONTEXT? Reply YES or NO:"
     )
 
     try:
         _, client = groq_manager.get_client()
-        response = client.chat.completions.create(
-            model=GROQ_FAST,
+        response = light_completion(
+            client, _checker_for(answered_by),
             messages=[
                 {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user",   "content": user_message},
             ],
-            temperature=_TEMPERATURE,
-            **light_completion_params(GROQ_FAST, _MAX_TOKENS),
+            temperature=_TEMPERATURE, max_tokens=_MAX_TOKENS,
         )
         raw: str = (response.choices[0].message.content or "").strip().upper()
         if not raw:

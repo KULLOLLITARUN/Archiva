@@ -5,7 +5,7 @@ and the optimize_context() pipeline that chains all four."""
 import numpy as np
 
 from agents.context_optimizer import (
-    apply_mmr, attach_citations, compress_chunk, optimize_context,
+    apply_mmr, attach_citations, compress_chunk, optimize_context, truncate_words,
     screen_injected_chunks,
 )
 
@@ -150,3 +150,25 @@ def test_optimize_context_screens_compresses_and_cites(monkeypatch):
     assert len(result) == 1
     assert result[0]["text"].startswith("[Source: big.pdf | Page 1]")
     assert "[…]" in result[0]["text"]
+
+
+# ── truncate_words ────────────────────────────────────────────────────────────
+
+def test_truncate_words_keeps_the_line_breaks():
+    # Joining the words back with spaces ran every table row into the next one.
+    table = "Item=Laptop, Cost=900\nItem=Monitor, Cost=300"
+    assert truncate_words(table, 100) == table
+
+
+def test_truncate_words_cuts_after_the_last_allowed_word():
+    assert truncate_words("one two\nthree  four five", 3) == "one two\nthree"
+
+
+def test_truncate_words_with_no_room_returns_nothing():
+    assert truncate_words("one two", 0) == ""
+
+
+def test_compress_chunk_keeps_table_rows_on_their_own_lines():
+    rows = "\n".join(f"Item=I{i}, Cost={i}" for i in range(20))
+    result = compress_chunk({"text": rows}, max_tokens=10)
+    assert result["text"].splitlines()[:2] == ["Item=I0, Cost=0", "Item=I1, Cost=1"]
