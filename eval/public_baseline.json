@@ -1,0 +1,644 @@
+{
+ "summary": {
+  "questions": 68,
+  "found": 65,
+  "reached": 61,
+  "models": {
+   "openai/gpt-oss-120b": 25,
+   "openai/gpt-oss-20b": 43
+  },
+  "avg_context_words": 2675,
+  "by_category": {
+   "exact-detail": {
+    "reached": 9,
+    "total": 10
+   },
+   "reworded": {
+    "reached": 25,
+    "total": 28
+   },
+   "similar-passages": {
+    "reached": 21,
+    "total": 24
+   },
+   "table": {
+    "reached": 6,
+    "total": 6
+   }
+  }
+ },
+ "records": [
+  {
+   "id": "leave-hours",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -2.42,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 3986
+  },
+  {
+   "id": "leave-soldier",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -3.28,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 3548
+  },
+  {
+   "id": "leave-hr-reply",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": 0.11,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3749
+  },
+  {
+   "id": "leave-doctor-form",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -2.13,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2043
+  },
+  {
+   "id": "leave-fix-form",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -1.8,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2750
+  },
+  {
+   "id": "leave-baby-notice",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -1.06,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3056
+  },
+  {
+   "id": "leave-lawsuit",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": 1.39,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3893
+  },
+  {
+   "id": "leave-notice-fine",
+   "category": "exact-detail",
+   "found": false,
+   "reached": false,
+   "match_strength": -0.58,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3696
+  },
+  {
+   "id": "leave-second-doctor",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -3.96,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 1472
+  },
+  {
+   "id": "leave-key-staff",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -2.42,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2793
+  },
+  {
+   "id": "leave-new-proof",
+   "category": "similar-passages",
+   "found": true,
+   "reached": false,
+   "match_strength": -3.22,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2736
+  },
+  {
+   "id": "leave-smallest-block",
+   "category": "reworded",
+   "found": false,
+   "reached": false,
+   "match_strength": -3.55,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 3102
+  },
+  {
+   "id": "leave-cabin-crew",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": 2.6,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2150
+  },
+  {
+   "id": "leave-holiday",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": 0.53,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2225
+  },
+  {
+   "id": "leave-easier-job",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": 3.5,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2227
+  },
+  {
+   "id": "leave-soldier-visit",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -3.36,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 4064
+  },
+  {
+   "id": "leave-short-deployment",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -2.0,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 3709
+  },
+  {
+   "id": "leave-company-size",
+   "category": "reworded",
+   "found": false,
+   "reached": false,
+   "match_strength": -2.65,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 3777
+  },
+  {
+   "id": "leave-branch-office",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -4.01,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2868
+  },
+  {
+   "id": "leave-unpaid-insurance",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": 1.01,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2220
+  },
+  {
+   "id": "leave-keep-records",
+   "category": "similar-passages",
+   "found": true,
+   "reached": false,
+   "match_strength": 0.37,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3022
+  },
+  {
+   "id": "contract-fee-claim",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": 3.3,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3494
+  },
+  {
+   "id": "contract-leftovers",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": 0.58,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3451
+  },
+  {
+   "id": "contract-short-form",
+   "category": "exact-detail",
+   "found": true,
+   "reached": true,
+   "match_strength": -3.92,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 3710
+  },
+  {
+   "id": "contract-time-to-fix",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": 0.77,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3190
+  },
+  {
+   "id": "contract-walk-away",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -0.43,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2760
+  },
+  {
+   "id": "contract-early-money",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -0.01,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2177
+  },
+  {
+   "id": "contract-warning-letter",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": 0.42,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2067
+  },
+  {
+   "id": "contract-fraud",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -1.49,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2825
+  },
+  {
+   "id": "contract-small-balance",
+   "category": "exact-detail",
+   "found": true,
+   "reached": true,
+   "match_strength": 0.59,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3547
+  },
+  {
+   "id": "contract-posting-notice",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": 1.17,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2849
+  },
+  {
+   "id": "flight-90-minutes",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -4.72,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2275
+  },
+  {
+   "id": "flight-no-replacement",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -1.08,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 1469
+  },
+  {
+   "id": "flight-ask-first",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": 0.73,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2986
+  },
+  {
+   "id": "flight-pay-later",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -8.1,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 3003
+  },
+  {
+   "id": "flight-smaller-plane",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -1.45,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2949
+  },
+  {
+   "id": "login-shortest-password",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -6.03,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2135
+  },
+  {
+   "id": "login-forced-change",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -6.93,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2816
+  },
+  {
+   "id": "login-wrong-tries",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -1.63,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3573
+  },
+  {
+   "id": "login-salt",
+   "category": "exact-detail",
+   "found": true,
+   "reached": true,
+   "match_strength": -1.2,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2968
+  },
+  {
+   "id": "login-idle-middle",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -6.83,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2828
+  },
+  {
+   "id": "login-idle-top",
+   "category": "similar-passages",
+   "found": true,
+   "reached": false,
+   "match_strength": -6.28,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2108
+  },
+  {
+   "id": "login-lowest-level",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -0.63,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2874
+  },
+  {
+   "id": "login-email-codes",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -4.97,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2942
+  },
+  {
+   "id": "login-fingerprint",
+   "category": "exact-detail",
+   "found": true,
+   "reached": true,
+   "match_strength": -5.67,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2632
+  },
+  {
+   "id": "login-paste",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -8.06,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 1441
+  },
+  {
+   "id": "login-confirm-code",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": 7.55,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 1708
+  },
+  {
+   "id": "login-face-tries",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -3.15,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 3381
+  },
+  {
+   "id": "login-reminder",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -5.28,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 2157
+  },
+  {
+   "id": "trip-per-mile",
+   "category": "exact-detail",
+   "found": true,
+   "reached": true,
+   "match_strength": 4.77,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3951
+  },
+  {
+   "id": "trip-client-present",
+   "category": "reworded",
+   "found": true,
+   "reached": false,
+   "match_strength": -1.53,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3087
+  },
+  {
+   "id": "trip-no-receipt",
+   "category": "exact-detail",
+   "found": true,
+   "reached": true,
+   "match_strength": -0.98,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2410
+  },
+  {
+   "id": "trip-meal-share",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -1.66,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 4020
+  },
+  {
+   "id": "trip-long-posting",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": 4.89,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2545
+  },
+  {
+   "id": "trip-car-lease",
+   "category": "exact-detail",
+   "found": true,
+   "reached": true,
+   "match_strength": 0.94,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 1718
+  },
+  {
+   "id": "trip-extra-advance",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": -0.01,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3155
+  },
+  {
+   "id": "trip-expense-report",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": 2.85,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2315
+  },
+  {
+   "id": "trip-ship-conference",
+   "category": "exact-detail",
+   "found": true,
+   "reached": true,
+   "match_strength": -0.92,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2387
+  },
+  {
+   "id": "trip-keep-proof",
+   "category": "similar-passages",
+   "found": true,
+   "reached": true,
+   "match_strength": 1.8,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 3253
+  },
+  {
+   "id": "trip-home-to-office",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": 4.52,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2431
+  },
+  {
+   "id": "trip-partner",
+   "category": "reworded",
+   "found": true,
+   "reached": true,
+   "match_strength": -0.1,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2368
+  },
+  {
+   "id": "trip-many-cars",
+   "category": "exact-detail",
+   "found": true,
+   "reached": true,
+   "match_strength": 1.77,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 2554
+  },
+  {
+   "id": "table-texas",
+   "category": "table",
+   "found": true,
+   "reached": true,
+   "match_strength": 3.08,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 710
+  },
+  {
+   "id": "table-vermont",
+   "category": "table",
+   "found": true,
+   "reached": true,
+   "match_strength": 2.59,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 1120
+  },
+  {
+   "id": "table-california",
+   "category": "table",
+   "found": true,
+   "reached": true,
+   "match_strength": -2.6,
+   "model": "openai/gpt-oss-120b",
+   "context_words": 1120
+  },
+  {
+   "id": "table-west-virginia",
+   "category": "table",
+   "found": true,
+   "reached": true,
+   "match_strength": 4.72,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 1120
+  },
+  {
+   "id": "table-wyoming",
+   "category": "table",
+   "found": true,
+   "reached": true,
+   "match_strength": 3.64,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 1120
+  },
+  {
+   "id": "table-florida-new-york",
+   "category": "table",
+   "found": true,
+   "reached": true,
+   "match_strength": -0.96,
+   "model": "openai/gpt-oss-20b",
+   "context_words": 1120
+  }
+ ]
+}
