@@ -22,7 +22,7 @@ describe('HistoryPanel', () => {
   it('lists conversations and marks the open one', async () => {
     render(<HistoryPanel currentId="s1" onOpen={vi.fn()} onClose={() => {}} />)
     expect(await screen.findByText('What is the invoice total?')).toBeInTheDocument()
-    expect(screen.getByText(/3 questions · just now/)).toBeInTheDocument()
+    expect(screen.getByText(/3 questions, just now/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^What is the invoice total/ })).toHaveAttribute('aria-current', 'true')
   })
 

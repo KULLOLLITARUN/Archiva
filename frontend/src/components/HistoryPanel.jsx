@@ -5,12 +5,12 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { History, MessageSquare, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import Modal from './Modal.jsx'
 import { apiDeleteConversation, apiListConversations } from '../api.js'
 import { timeAgo } from '../history.js'
 
-const ICON = { size: 15, strokeWidth: 1.75, className: 'ico', 'aria-hidden': true }
+const ICON = { size: 18, strokeWidth: 1.8, className: 'ico', 'aria-hidden': true }
 
 export default function HistoryPanel({ currentId, onOpen, onDeleted, onClose, toast }) {
   const [rows, setRows] = useState(null)
@@ -48,7 +48,7 @@ export default function HistoryPanel({ currentId, onOpen, onDeleted, onClose, to
   }
 
   return (
-    <Modal title="Conversations" sub="Pick up where you left off" icon={History} onClose={onClose} className="hist">
+    <Modal title="Conversations" sub="Open one to carry on where you left off" onClose={onClose} className="hist">
       {error && <p className="st-err" role="alert">Couldn&rsquo;t load conversations: {error}</p>}
       {!rows && !error && <p className="st-empty">Loading…</p>}
       {rows && !rows.length && (
@@ -60,16 +60,13 @@ export default function HistoryPanel({ currentId, onOpen, onDeleted, onClose, to
             {rows.map(r => {
               const current = r.session_id === currentId
               return (
-                <li key={r.session_id} className={`hist-row${current ? ' is-current' : ''}`} aria-busy={opening === r.session_id || undefined}>
+                <li key={r.session_id} className="hist-row" aria-busy={opening === r.session_id || undefined}>
                   <button type="button" className="hist-open" onClick={() => open(r.session_id)} disabled={opening !== null}
                     aria-current={current || undefined}>
-                    <span className="hist-ico"><MessageSquare {...ICON} /></span>
-                    <span className="hist-m">
-                      <b>{r.title}</b>
-                      <span>
-                        {r.turns} question{r.turns === 1 ? '' : 's'} · {timeAgo(r.updated_at)}
-                        {current && <em> · open now</em>}
-                      </span>
+                    <b>{r.title}</b>
+                    <span>
+                      {r.turns} question{r.turns === 1 ? '' : 's'}, {timeAgo(r.updated_at)}
+                      {current && <em>, open now</em>}
                     </span>
                   </button>
                   {confirming === r.session_id ? (
@@ -78,9 +75,9 @@ export default function HistoryPanel({ currentId, onOpen, onDeleted, onClose, to
                       <button type="button" onClick={() => setConfirming(null)}>Keep</button>
                     </span>
                   ) : (
-                    <button type="button" className="doc-x hist-x" onClick={() => setConfirming(r.session_id)}
+                    <button type="button" className="doc-x" onClick={() => setConfirming(r.session_id)}
                       aria-label={`Delete "${r.title}"`} title="Delete conversation">
-                      <X {...ICON} size={14} />
+                      <X {...ICON} />
                     </button>
                   )}
                 </li>

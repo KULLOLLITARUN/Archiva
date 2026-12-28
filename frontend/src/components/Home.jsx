@@ -1,131 +1,108 @@
 /**
- * Home.jsx — the empty conversation: headline, composer, and starter cards
- * built from /suggestions (topics the backend found in the documents).
+ * Home.jsx: the start of a conversation. The question box, questions the
+ * backend found in the documents, and the documents themselves as a stack of
+ * pages. Pointing at a question brings the document it is about to the front.
  */
 
-import { useLayoutEffect, useRef, useState } from 'react'
-import {
-  BookOpen, Cloud, Cpu, Landmark, MessageSquare, Receipt, RefreshCw,
-  Scale, ShieldCheck, Upload,
-} from 'lucide-react'
-import { createTimeline, spring, splitText, stagger, utils } from 'animejs'
+import { useEffect, useState } from 'react'
+import { Plus } from 'lucide-react'
 import InputBar from './InputBar.jsx'
-import { go, reducedMotion } from '../motion.js'
+import FileName from './FileName.jsx'
+import { BlankStack, DocumentStack } from './PageStack.jsx'
+import { docStatus } from '../docs.js'
+import { starterQuestions } from '../suggest.js'
+import { plural } from '../text.js'
 
-const ICON = { size: 16, strokeWidth: 1.75, className: 'ico', 'aria-hidden': true }
+const FIRST = 6   // questions shown before "Show all"
 
-// Topics arrive with an emoji; the design uses line icons, so pick one from
-// the topic's words, with a neutral book for anything unrecognised.
-const TOPIC_ICONS = [
-  [/cloud|azure|aws|vm\b|server|deploy|network/i, Cloud],
-  [/invoice|gst|tax|payment|bill|receipt|price|cost/i, Receipt],
-  [/prompt|llm|chat|conversation|message/i, MessageSquare],
-  [/transformer|neural|model|architecture|attention|machine|ai\b|cpu|compute/i, Cpu],
-  [/contract|legal|policy|law|compliance|terms/i, Scale],
-  [/bank|finance|account|loan/i, Landmark],
-  [/security|safety|risk/i, ShieldCheck],
-]
-export function topicIcon(label = '') {
-  return (TOPIC_ICONS.find(([re]) => re.test(label)) || [null, BookOpen])[1]
-}
-
-function Starter({ topic, onAsk, disabled }) {
-  const [i, setI] = useState(0)
-  const prompts = topic.prompts || []
-  const Icon = topicIcon(topic.label)
-  const prompt = prompts[i % Math.max(prompts.length, 1)]
-  if (!prompt) return null
-
-  // The pointer spotlight follows the cursor inside the card.
-  const onPointerMove = e => {
-    const r = e.currentTarget.getBoundingClientRect()
-    e.currentTarget.style.setProperty('--mx', `${e.clientX - r.left}px`)
-    e.currentTarget.style.setProperty('--my', `${e.clientY - r.top}px`)
-  }
+function Questions({ topics, topicsLoaded, doc, onAllDocs, onSend, busy, onPoint }) {
+  const [all, setAll] = useState(false)
+  useEffect(() => setAll(false), [doc])
+  const questions = starterQuestions(topics, doc?.filename)
+  const shown = all || doc ? questions : questions.slice(0, FIRST)
 
   return (
-    <div className="starter" onPointerMove={onPointerMove}>
-      <button type="button" className="starter-main" onClick={() => onAsk(prompt)} disabled={disabled}>
-        <span className="starter-ico"><Icon {...ICON} /></span>
-        <span><b>{topic.label}</b><p>{prompt}</p></span>
-      </button>
-      {prompts.length > 1 && (
-        <button type="button" className="starter-more" onClick={() => setI(n => n + 1)}
-          aria-label={`Another question about ${topic.label}`}>
-          <RefreshCw {...ICON} size={13} />Another question
-          <span className="tabular">{(i % prompts.length) + 1}/{prompts.length}</span>
-        </button>
+    <section className="start" id="start" aria-busy={!topicsLoaded || undefined}>
+      <div className="start-h">
+        <h2>{doc ? <>Questions about <FileName>{doc.filename}</FileName></> : 'Questions from your documents'}</h2>
+        {doc && <button type="button" className="link" onClick={onAllDocs}>Show all documents</button>}
+      </div>
+      {shown.length > 0 && (
+        <ul className="qs">
+          {shown.map(({ prompt, file }) => (
+            <li key={prompt}>
+              <button type="button" onClick={() => onSend(prompt)} disabled={busy} onFocus={() => onPoint(file)}
+                onPointerEnter={e => { if (e.pointerType === 'mouse') onPoint(file) }}>
+                <span className="qs-q">{prompt}</span>
+                {file && !doc && <>{' '}<span className="qs-from"><FileName>{file}</FileName></span></>}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
+      {shown.length < questions.length && (
+        <button type="button" className="link start-more" onClick={() => setAll(true)}>Show all {questions.length} questions</button>
+      )}
+      {!questions.length && (
+        <p className="start-none" role="status">
+          {!topicsLoaded ? 'Finding questions in your documents…'
+            : doc ? 'No suggested questions for this document. Type your own above.'
+              : 'No suggested questions right now. Type your own above.'}
+        </p>
+      )}
+    </section>
+  )
+}
+
+/** Nothing to ask yet: no documents, or none that can be read so far. */
+function Empty({ files, onAddDocs }) {
+  const reading = files.some(f => f.status === 'processing')
+  const title = reading ? 'Reading your documents' : files.length ? 'No readable document yet' : 'Add your first document'
+  const text = reading ? 'You can ask as soon as the first one is ready. The library shows how far each scan is.'
+    : files.length ? 'Nothing in the library could be read. The library says why. You can add another document.'
+      : 'Then ask about it in plain words. Each answer comes with the passage it was taken from.'
+  return (
+    <div className="ask">
+      <h1>{title}</h1>
+      <p className="ask-p">{text}</p>
+      <button type="button" className="btn btn--add" onClick={onAddDocs}><Plus size={19} strokeWidth={2} aria-hidden="true" />Add documents</button>
+      <p className="ask-types">PDF, Word, text, Markdown, CSV or HTML. Scanned PDFs work too.</p>
     </div>
   )
 }
 
-export default function Home({ topics, topicsLoaded, docCount, onSend, inputDisabled, onAddDocs }) {
-  const ref = useRef(null)
-  const shown = topics.filter(t => t.prompts?.length).slice(0, 4)
+export default function Home({ topics, topicsLoaded, docsInfo, docsLoaded, doc = null, onAllDocs, onSend, busy, onAddDocs }) {
+  const { files = [], total_files: total = 0 } = docsInfo
+  const ready = files.filter(f => docStatus(f).tone === 'ok')
+  const empty = docsLoaded && !total
 
-  // Entrance, once per visit to the home view: the headline's words rise
-  // out of a clip, then the rest settles in behind them.
-  useLayoutEffect(() => {
-    if (reducedMotion()) return undefined
-    const root = ref.current
-    const q = s => root.querySelectorAll(s)
-    const split = splitText(root.querySelector('h1'), { words: { wrap: 'clip', class: 'w' } })
-    utils.set(q('.kicker, .lede, .composer, .composer-note, .starters-h'), { opacity: 0 })
-    utils.set(split.words, { translateY: '108%' })
-    createTimeline({ defaults: { ease: 'outExpo', duration: 850 } })
-      .add(q('.kicker'), { opacity: [0, 1], translateY: [8, 0], duration: 500 })
-      .add(split.words, { translateY: ['108%', '0%'], delay: stagger(60) }, '-=300')
-      .add(q('.lede'), { opacity: [0, 1], translateY: [10, 0] }, '-=600')
-      .add(q('.composer'), { opacity: [0, 1], translateY: [16, 0], scale: [0.985, 1] }, '-=650')
-      .add(q('.composer-note, .starters-h'), { opacity: [0, 1] }, '-=600')
-    return () => split.revert()
-  }, [])
-
-  // Starter cards arrive whenever /suggestions answers, often after the
-  // headline has played; they spring in on their own.
-  const cardsKey = shown.map(t => t.label).join('|')
-  useLayoutEffect(() => {
-    const cards = ref.current.querySelectorAll('.starter')
-    if (cards.length) {
-      go(cards, { opacity: [0, 1], translateY: [14, 0], delay: stagger(70), ease: spring({ bounce: 0.25, duration: 700 }) })
-    }
-  }, [cardsKey])
+  // The document in front: the one a question points at, else the chosen one.
+  const [pointed, setPointed] = useState(null)
+  useEffect(() => setPointed(null), [doc])
+  const wanted = pointed || doc?.filename
+  const front = Math.max(0, ready.findIndex(f => f.filename === wanted))
 
   return (
-    <div className="home" ref={ref}>
-      <span className="kicker"><ShieldCheck {...ICON} size={14} />Verified against your documents</span>
-      <h1>What do you want <em>to know?</em></h1>
-      <p className="lede">
-        {docCount
-          ? <>Every answer is checked against its sources and cited to the page &mdash; or honestly refused.</>
-          : <>Add a document and ask it anything. Every answer is checked against its sources and cited to the page.</>}
-      </p>
-
-      <InputBar id="ask-home" onSend={onSend} isLoading={inputDisabled} />
-      <p className="composer-note"><kbd>Enter</kbd> to send · <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</p>
-
-      {docCount > 0 && (shown.length > 0 || !topicsLoaded) && (
-        <>
-          <div className="starters-h">
-            <b>Start from your documents</b>
-            <span>{shown.length ? `${shown.length} topic${shown.length === 1 ? '' : 's'} found` : 'Finding topics…'}</span>
+    <div className="home">
+      <section className="stage">
+        {empty ? <Empty files={files} onAddDocs={onAddDocs} /> : (
+          <div className="ask">
+            <h1><label htmlFor="ask-home">Ask your {total > 1 ? `${total.toLocaleString()} documents` : total ? 'document' : 'documents'}</label></h1>
+            <InputBar id="ask-home" onSend={onSend} busy={busy} />
           </div>
-          <div className="starters" aria-busy={!topicsLoaded || undefined}>
-            {shown.length
-              ? shown.map(t => <Starter key={t.label} topic={t} onAsk={onSend} disabled={inputDisabled} />)
-              : [0, 1, 2, 3].map(k => <div key={k} className="starter starter--ghost" aria-hidden="true" />)}
-          </div>
-        </>
-      )}
-
-      {docCount === 0 && (
-        <button type="button" className="starter starter--add" onClick={onAddDocs}>
-          <span className="starter-ico"><Upload {...ICON} /></span>
-          <span><b>Add your first document</b>
-            <p>PDF, Word, text, Markdown, CSV, HTML, or a scanned page.</p></span>
-        </button>
-      )}
+        )}
+      </section>
+      {empty || !docsLoaded ? <section className="start" />
+        : <Questions {...{ topics, topicsLoaded, doc, onAllDocs, onSend, busy }} onPoint={file => file && setPointed(file)} />}
+      <figure className="show">
+        {ready.length ? <DocumentStack files={ready} front={front} /> : <BlankStack />}
+        {ready.length > 0 && (
+          <figcaption>
+            <b><FileName>{ready[front].filename}</FileName></b>
+            <span>{plural(ready[front].chunk_count ?? 0, 'passage')}</span>
+          </figcaption>
+        )}
+      </figure>
     </div>
   )
 }

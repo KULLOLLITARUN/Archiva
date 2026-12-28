@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { nextQuestions } from './suggest.js'
+import { nextQuestions, starterQuestions } from './suggest.js'
 import ChatWindow from './components/ChatWindow.jsx'
 
 const TOPICS = [
@@ -12,6 +12,28 @@ const convo = (q, a) => [
   { id: 'q1', role: 'user', content: q },
   { id: 'a1', role: 'bot', content: a, streaming: false, sources: [] },
 ]
+
+describe('starterQuestions', () => {
+  const topics = [
+    { label: 'A', prompts: ['a1', 'a2', 'a3'], files: ['a.txt', 'a.txt', null] },
+    { label: 'B', prompts: ['b1', 'a1'], files: ['b.txt', 'a.txt'] },
+  ]
+
+  it('takes one document after the other, and no question twice', () => {
+    expect(starterQuestions(topics).map(q => q.prompt)).toEqual(['a1', 'a3', 'b1', 'a2'])
+    expect(starterQuestions(topics)[0]).toEqual({ prompt: 'a1', file: 'a.txt' })
+  })
+
+  it('can keep to one document', () => {
+    expect(starterQuestions(topics, 'a.txt').map(q => q.prompt)).toEqual(['a1', 'a2'])
+    expect(starterQuestions(topics, 'c.txt')).toEqual([])
+  })
+
+  it('mixes the topics when the backend names no files', () => {
+    expect(starterQuestions(TOPICS).slice(0, 3).map(q => q.prompt)).toEqual(TOPICS.map(t => t.prompts[0]))
+    expect(starterQuestions()).toEqual([])
+  })
+})
 
 describe('nextQuestions', () => {
   it('ranks questions that share words with the last exchange first', () => {
@@ -36,21 +58,21 @@ describe('nextQuestions', () => {
 })
 
 describe('Ask next in the thread', () => {
-  const props = { streamStatus: '', topics: TOPICS, topicsLoaded: true, docCount: 3 }
+  const props = { topics: TOPICS, docsInfo: { files: [], total_files: 3 } }
 
   it('appears under a finished answer and sends the picked question', () => {
     const sent = []
     render(<ChatWindow {...props} messages={convo('What is the invoice total?', 'The invoice total is 1,250.')}
-      onSend={q => sent.push(q)} inputDisabled={false} />)
+      onSend={q => sent.push(q)} busy={false} />)
     const group = screen.getByRole('group', { name: 'Ask next' })
-    fireEvent.click(group.querySelector('.next-q'))
+    fireEvent.click(group.querySelector('button'))
     expect(sent).toEqual(['Which bank and UPI ID are on the invoice?'])
   })
 
   it('is hidden while an answer is still coming', () => {
     const msgs = convo('q', '')
     msgs[1].streaming = true
-    render(<ChatWindow {...props} messages={msgs} onSend={() => {}} inputDisabled />)
+    render(<ChatWindow {...props} messages={msgs} onSend={() => {}} busy />)
     expect(screen.queryByRole('group', { name: 'Ask next' })).not.toBeInTheDocument()
   })
 })

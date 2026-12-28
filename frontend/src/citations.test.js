@@ -93,9 +93,26 @@ describe('model-written source lines', () => {
 
   it('removes an inline lead-in before a tag but keeps the sentence', () => {
     const html = answerHtml('Pay by UPI. Source: A4-S1-GST-Invoice.pdf, page 1 [Source: A4-S1-GST-Invoice.pdf, page 1]', sources)
-    expect(html).toContain('Pay by UPI.')
+    expect(new DOMParser().parseFromString(html, 'text/html').body.textContent).toContain('Pay by UPI.')
     expect(html).not.toMatch(/Source:/)
     expect(cites(html)).toEqual([{ n: '3', ns: '3' }])
+  })
+})
+
+describe('answerHtml line breaks', () => {
+  const glued = text => {
+    const doc = new DOMParser().parseFromString(answerHtml(text, sources), 'text/html')
+    return [...doc.querySelectorAll('.cite-end')].map(e => e.textContent)
+  }
+
+  it('keeps a citation on the line of the word before it', () => {
+    expect(glued('Pay by UPI. [Source: A4-S1-GST-Invoice.pdf, page 1]')).toEqual(['UPI. 3'])
+  })
+
+  it('also after bold text, without breaking the markup', () => {
+    const text = 'Pay by **UPI**. [Source: A4-S1-GST-Invoice.pdf, page 1]'
+    expect(glued(text)).toEqual(['. 3'])
+    expect(answerHtml(text, sources)).toContain('<strong>UPI</strong><span class="cite-end">')
   })
 })
 

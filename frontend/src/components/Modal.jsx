@@ -1,7 +1,7 @@
 /**
- * Modal.jsx — the Reading Room dialog shared by the Playbook and Stats &
- * maintenance: a centred panel on desktop, a bottom sheet on
- * phones (drag the header down to dismiss, like the Evidence sheet).
+ * Modal.jsx — the dialog shared by Conversations, the Playbook and Stats &
+ * maintenance: a centred panel on desktop, a bottom sheet on phones (drag the
+ * header down to dismiss).
  *
  * Mount it only while open. It takes focus, keeps Tab inside, closes on
  * Escape or a click on the scrim, and hands focus back on close.
@@ -14,7 +14,7 @@ import { useSwipeDown } from '../useSwipeDown.js'
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select, textarea, summary, [tabindex]:not([tabindex="-1"])'
 
-export default function Modal({ title, sub, icon: Icon, wide = false, onClose, children, className = '' }) {
+export default function Modal({ title, sub, wide = false, onClose, children, className = '' }) {
   const ref = useRef(null)
   const scrimRef = useRef(null)
   const titleId = useId()
@@ -54,13 +54,12 @@ export default function Modal({ title, sub, icon: Icon, wide = false, onClose, c
       <div ref={ref} className={`dlg${wide ? ' dlg--wide' : ''} ${className}`} role="dialog" aria-modal="true"
         aria-labelledby={titleId} tabIndex={-1} onKeyDown={onKeyDown}>
         <div className="dlg-top" {...swipe}>
-          {Icon && <span className="dlg-ico"><Icon size={17} strokeWidth={1.75} className="ico" aria-hidden="true" /></span>}
           <div className="dlg-t">
             <h2 id={titleId}>{title}</h2>
             {sub && <p>{sub}</p>}
           </div>
-          <button type="button" className="ibtn" onClick={onClose} aria-label={`Close ${title}`}>
-            <X size={16} strokeWidth={1.75} className="ico" aria-hidden="true" />
+          <button type="button" className="round" onClick={onClose} aria-label={`Close ${title}`}>
+            <X size={19} strokeWidth={1.8} className="ico" aria-hidden="true" />
           </button>
         </div>
         <div className="dlg-body">{children}</div>

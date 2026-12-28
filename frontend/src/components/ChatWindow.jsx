@@ -1,84 +1,78 @@
-/** ChatWindow.jsx — the scrolling centre: Home when empty, else the thread,
- *  with "Ask next" questions under the latest finished answer. */
+/** ChatWindow.jsx: the scrolling middle. Home when empty, else the questions and
+ *  answers, with "Ask next" questions under the latest finished answer. */
 
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { stagger } from 'animejs'
-import { ArrowRight } from 'lucide-react'
-import MessageBubble from './MessageBubble.jsx'
-import Home, { topicIcon } from './Home.jsx'
-import { go } from '../motion.js'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import Home from './Home.jsx'
+import Turn from './Turn.jsx'
 import { nextQuestions } from '../suggest.js'
 import { isFailedAnswer } from '../evidence.js'
 
-const ICON = { size: 15, strokeWidth: 1.75, className: 'ico', 'aria-hidden': true }
+/** [question, answer, question, answer] as [{ question, answer }]. */
+function toTurns(messages) {
+  const turns = []
+  for (const m of messages) {
+    if (m.role === 'user') turns.push({ question: m })
+    else if (turns.length) turns.at(-1).answer = m
+  }
+  return turns
+}
 
-function AskNext({ items, onSend, disabled }) {
+function AskNext({ items, onSend, busy }) {
   return (
-    <div className="next" role="group" aria-label="Ask next">
-      <span className="next-h">Ask next</span>
-      {items.map(({ label, prompt }) => {
-        const Icon = topicIcon(label)
-        return (
-          <button key={prompt} type="button" className="next-q" onClick={() => onSend(prompt)} disabled={disabled}>
-            <Icon {...ICON} /><span>{prompt}</span><ArrowRight {...ICON} size={14} />
-          </button>
-        )
-      })}
+    <div className="after" role="group" aria-label="Ask next">
+      <h3>Ask next</h3>
+      <ul className="qs">
+        {items.map(({ prompt }) => (
+          <li key={prompt}>
+            <button type="button" onClick={() => onSend(prompt)} disabled={busy}><span className="qs-q">{prompt}</span></button>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
 
 export default function ChatWindow({
-  messages, streamStatus, onSend, inputDisabled, topics = [], topicsLoaded = false, docCount = 0,
-  selectedId = null, onSelect, onCite, onAddDocs,
+  messages, onSend, busy, topics = [], docsInfo, selectedId = null, sourceOpen = true, inlineSource = null, onSelect, onCite, home,
 }) {
   const scrollRef = useRef(null)
-  const threadRef = useRef(null)
-  const seen = useRef(new Set())
-  const lastContent = messages.at(-1)?.content
+  const turns = toTurns(messages)
   const last = messages.at(-1)
   // Not after a failed request: if the provider is down, the next question would fail too.
-  const showNext = last?.role === 'bot' && !last.streaming && !isFailedAnswer(last) && !inputDisabled
+  const showNext = last?.role === 'bot' && !last.streaming && !isFailedAnswer(last) && !busy
   const next = useMemo(() => (showNext ? nextQuestions(topics, messages) : []), [showNext, topics, messages])
 
-  // Follow the conversation as it grows.
-  useEffect(() => {
-    const el = scrollRef.current
-    if (el && messages.length) el.scrollTop = el.scrollHeight
-  }, [messages.length, lastContent])
-
-  // New turns rise in; a finished answer's confidence bar fills once.
+  // A new question goes to the top of the window and stays there while its answer
+  // is written, so it is read from its first line. Scrolling away stops that.
+  const kept = useRef({ id: null, moved: false })
+  const lastId = turns.at(-1)?.question.id
   useLayoutEffect(() => {
-    const thread = threadRef.current
-    if (!thread) { seen.current.clear(); return }
-    const fresh = [...thread.children].filter(el => !seen.current.has(el.dataset.key))
-    fresh.forEach(el => seen.current.add(el.dataset.key))
-    if (fresh.length) go(fresh, { opacity: [0, 1], translateY: [14, 0], delay: stagger(110), duration: 650, ease: 'outExpo' })
-    const bars = [...thread.querySelectorAll('.ans-foot .bar i:not([data-filled])')]
-    bars.forEach(b => b.setAttribute('data-filled', ''))
-    if (bars.length) go(bars, { width: ['0%', el => el.style.getPropertyValue('--v')], duration: 1100, ease: 'outExpo', delay: 150 })
-  })
+    const el = scrollRef.current
+    if (kept.current.id !== lastId) kept.current = { id: lastId, moved: false }
+    if (kept.current.moved) return
+    const turn = [...el.querySelectorAll('.turn')].at(-1)
+    el.scrollTop = turn && turns.length > 1 ? turn.offsetTop + 2 : 0   // past the line between turns
+    // Asking from a button that is now gone leaves the focus nowhere.
+    if (turn && document.activeElement === document.body) turn.querySelector('h2').focus({ preventScroll: true })
+  }, [lastId, last?.content, last?.streaming]) // eslint-disable-line react-hooks/exhaustive-deps
+  const leave = () => { kept.current.moved = true }
 
+  if (!turns.length) {
+    return <div className="scroll" ref={scrollRef}><Home topics={topics} docsInfo={docsInfo} onSend={onSend} busy={busy} {...home} /></div>
+  }
   return (
-    <div className="scroll" ref={scrollRef}>
-      {messages.length === 0 ? (
-        <Home topics={topics} topicsLoaded={topicsLoaded} docCount={docCount}
-          onSend={onSend} inputDisabled={inputDisabled} onAddDocs={onAddDocs} />
-      ) : (
-        <div className="thread" ref={threadRef} role="log" aria-live="polite" aria-relevant="additions">
-          {messages.map(m => (
-            <div key={m.id} data-key={m.id} className={m.role === 'user' ? 'turn turn--q' : 'turn'}>
-              <MessageBubble message={m} selected={m.id === selectedId} onSelect={onSelect} onCite={onCite}
-                docCount={docCount} status={streamStatus} />
-            </div>
-          ))}
-          {next.length > 0 && (
-            <div data-key={`next-${last.id}`} className="turn turn--next">
-              <AskNext items={next} onSend={onSend} disabled={inputDisabled} />
-            </div>
-          )}
-        </div>
-      )}
+    <div className="scroll" ref={scrollRef} onWheel={leave} onTouchMove={leave} onPointerDown={leave}>
+      <h1 className="sr">Conversation</h1>
+      <div className="turns" role="log" aria-live="polite" aria-relevant="additions">
+        {turns.map(({ question, answer }) => (
+          <Turn key={question.id} question={question} answer={answer} docCount={docsInfo.total_files}
+            sourceShown={answer?.id === selectedId && sourceOpen} onSelect={onSelect} onCite={onCite}>
+            {/* without a column, the source goes under the answer it belongs to */}
+            {answer && answer.id === (selectedId ?? last.id) && inlineSource}
+          </Turn>
+        ))}
+      </div>
+      {next.length > 0 && <AskNext items={next} onSend={onSend} busy={busy} />}
     </div>
   )
 }

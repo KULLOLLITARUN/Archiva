@@ -1,15 +1,10 @@
-/**
- * BrandMark.jsx — the Archiva mark: a bound book on a warm gradient tile.
- * Used in the library header and (from the conversation stage on) as the
- * answer avatar, so the two read as the same identity.
- */
-export default function BrandMark({ className = '' }) {
+/** BrandMark.jsx: the Archiva mark, three stacked sheets like the ones on the page. */
+export default function BrandMark() {
   return (
-    <span className={`mark ${className}`.trim()} aria-hidden="true">
-      <svg className="ico" viewBox="0 0 24 24">
-        <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-        <path d="M8 7h8M8 11h6" />
-      </svg>
-    </span>
+    <svg className="logo" viewBox="0 0 34 30" aria-hidden="true">
+      <path d="M17 1 32 5v18l-15-4z" opacity=".38" />
+      <path d="M10 4.5 25 8.5v18l-15-4z" opacity=".65" />
+      <path d="M3 8l15 4v18L3 26z" />
+    </svg>
   )
 }

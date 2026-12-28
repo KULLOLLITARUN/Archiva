@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildEvidence, fileType, highlight } from './evidence.js'
+import { buildEvidence, fileType, highlight, verdict } from './evidence.js'
 
 const base = {
   id: 'a1', role: 'bot', content: 'The invoice lists ICICI as the bank and ifox@icici as the UPI ID.',
@@ -180,6 +180,46 @@ describe('passage text', () => {
 
   it('still ends in "…" for conversations saved as the first 200 characters', () => {
     expect(passage('x'.repeat(200)).truncated).toBe(true)
+  })
+})
+
+describe('verdict', () => {
+  const answer = (over = {}) => ({
+    content: 'It is 20 days.', attempts: 1, reflection_reason: 'passed_all_checks', confidence: 0.9,
+    sources: [{ filename: 'a.txt', page: 1, text: 'It is 20 days.', score: 1 }], ...over,
+  })
+  const of = over => { const m = answer(over); return verdict(m, buildEvidence(m)) }
+  const titles = over => of(over).notices.map(n => n.title)
+
+  it('says how an answer passed, and warns of nothing', () => {
+    expect(of()).toEqual({ notices: [], passed: 'Passed every check' })
+    expect(of({ attempts: 2 }).passed).toBe('Passed every check on the second try')
+    expect(of({ reflection_reason: 'decomposed_3_subquestions' }).passed).toBe('All 3 parts passed their checks')
+  })
+
+  it('never says "passed" about an answer that did not', () => {
+    for (const reflection_reason of ['low_overlap_max_attempts_reached', 'judge_fail', 'decomposed_2_subquestions_unverified', 'a_reason_nobody_knows', '', 'not_reflected']) {
+      expect(of({ reflection_reason }).passed).toBe('')
+      expect(of({ reflection_reason }).notices[0].tone).toBe('bad')
+    }
+    expect(of({ reflection_reason: '' }).notices[0].text).toContain('No check results were reported')
+  })
+
+  it('does not present a flagged answer, or one with no source, as clean', () => {
+    expect(of({ flagged: true }).passed).toBe('')
+    expect(titles({ flagged: true })).toEqual(['Flagged by the output validator'])
+    expect(of({ sources: [] }).passed).toBe('')
+    expect(titles({ sources: [] })).toEqual(['No source cited'])
+  })
+
+  it('says when part of the question is missing, and only the answered part passed', () => {
+    const partly = of({ content: 'It renews in March. The document does not mention a penalty.' })
+    expect(partly.notices.map(n => n.title)).toEqual(['Partly answered'])
+    expect(partly.passed).toBe('The part that was answered passed every check')
+  })
+
+  it('claims nothing about an answer saved before checks were recorded', () => {
+    expect(of({ restored: true })).toMatchObject({ passed: '', notices: [{ tone: 'note', title: 'Checks not recorded' }] })
   })
 })
 

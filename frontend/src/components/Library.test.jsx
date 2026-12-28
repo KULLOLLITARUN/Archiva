@@ -53,6 +53,23 @@ describe('Library', () => {
     expect(screen.getByLabelText('Cancel and remove scan.pdf')).toBeInTheDocument()
   })
 
+  it('picks a document that is ready, and only that', () => {
+    const onPick = vi.fn()
+    lib([ready, reading, failed], { onPick, pickedId: 'f1' })
+    const row = screen.getByRole('button', { name: 'Plan.docx' })
+    expect(row).toHaveAttribute('aria-current', 'true')
+    fireEvent.click(row)
+    expect(onPick).toHaveBeenCalledWith(ready)
+    expect(screen.queryByRole('button', { name: 'scan.pdf' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'blurry.pdf' })).not.toBeInTheDocument()
+  })
+
+  it('shows the numbers the answer cites a document by, and which came from a scan', () => {
+    lib([ready, { ...ready, file_id: 'f9', filename: 'fax.pdf', ocr: true }], { cited: { 'Plan.docx': [1, 3] } })
+    expect(screen.getByText('1, 3')).toHaveTextContent('Cited as 1, 3')
+    expect(screen.getByText('49 passages, from a scan')).toBeInTheDocument()
+  })
+
   it('says so when the library is empty', () => {
     lib([])
     expect(screen.getByText(/No documents yet/)).toBeInTheDocument()

@@ -18,12 +18,6 @@
 export const BRAND = {
   name: 'Archiva',
   tagline: 'Ask Your Documents Anything',
-  // Was "AI Document Intelligence" — generic AI-product boilerplate that
-  // could describe literally any RAG tool. This names the thing that
-  // actually differentiates Archiva: answers are refused rather than
-  // guessed, retried against a deterministic quality check, and every
-  // claim traces to a cited page.
-  sub: 'Every Answer, Sourced',
   version: '2.0',
 }
 

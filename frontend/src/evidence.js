@@ -1,6 +1,6 @@
 /**
- * evidence.js — turns a finished /chat answer into what the Evidence panel
- * shows: a verdict, the checks it passed, and the passages it cites.
+ * evidence.js — turns a finished /chat answer into what the page shows with
+ * it: a verdict, the checks it passed, and the passages it cites.
  *
  * Only claims what the backend actually verified. Reflection
  * (agents/reflection.py) runs its checks in order and stops at the first
@@ -18,13 +18,13 @@
  * An answer can also cover part of a question and say "Not found in the
  * document" for the rest, or say so in its own words ("The document does not
  * mention a penalty"). The checks then cover the answered part, and the
- * panel says a part is missing instead of calling the answer grounded.
- * Why an earlier, rejected attempt failed is not reported, so the panel
+ * page says a part is missing instead of calling the answer grounded.
+ * Why an earlier, rejected attempt failed is not reported, so the page
  * says a draft was rejected without naming a reason it doesn't know.
  *
  * A reopened conversation carries each turn's saved checks; turns saved
  * before checks were recorded arrive with `restored: true` and no checks,
- * and the panel says so instead of defaulting to "passed".
+ * and the page says so instead of defaulting to "passed".
  */
 
 import { maskModel } from './brand.js'
@@ -267,6 +267,47 @@ export function buildEvidence(m) {
     checks: [...retried, ...passed, ...flagged, modelCheck],
     passages,
   }
+}
+
+const TRY = ['', 'first', 'second', 'third']
+
+/**
+ * What stands beside an answer, from its evidence `ev`:
+ *   notices: what the reader must know before trusting it, shown above it.
+ *   passed:  one line on what it passed, or '' when a notice says otherwise.
+ * An answer with no source, or one the output validator flagged, never gets a
+ * plain "passed" line, even though its own checks passed.
+ */
+export function verdict(m, ev) {
+  const attempts = m.attempts ?? 1
+  const parts = (m.reflection_reason || '').match(/^decomposed_(\d+)/)?.[1]
+  const firstWarning = ev.checks.find(c => c.state === 'warn')?.label
+  const compare = 'Compare the answer with its passages.'
+
+  if (ev.kind === 'unrecorded') {
+    return { notices: [{ tone: 'note', title: ev.title, text: 'This answer was saved before Archiva kept its check results.' }], passed: '' }
+  }
+
+  const notices = []
+  let passed = ''
+  if (ev.kind === 'unverified') {
+    const unreported = ev.title === 'Not verified'
+    notices.push({
+      tone: 'bad',
+      title: unreported ? 'Not verified' : 'Not fully verified',
+      text: unreported ? `No check results were reported. ${compare}`
+        : `${firstWarning}${attempts > 1 && !parts ? `, even after ${attempts} tries` : ''}. ${compare}`,
+    })
+  } else if (ev.kind === 'partial') {
+    notices.push({ tone: 'warn', title: 'Partly answered', text: 'Part of the question isn’t in your documents.' })
+    passed = parts ? 'Every part that was answered passed its checks' : 'The part that was answered passed every check'
+  } else {
+    passed = parts ? `All ${parts} parts passed their checks`
+      : `Passed every check${attempts > 1 ? ` on the ${TRY[attempts] || `${attempts}th`} try` : ''}`
+  }
+  if (m.flagged) notices.push({ tone: 'warn', title: 'Flagged by the output validator', text: compare })
+  if (!ev.passages.length) notices.push({ tone: 'warn', title: 'No source cited', text: 'There is no passage to compare this answer with.' })
+  return { notices, passed: m.flagged || !ev.passages.length ? '' : passed }
 }
 
 // ── Passage highlighting ──────────────────────────────────────────────────
