@@ -25,10 +25,12 @@ function DocRow({ f, picked, cites, confirming, removing, onPick, onAskRemove, o
   const busy = f.status === 'processing'
   const ready = status.tone === 'ok'
   const again = isBeingReadAgain(f)     // ready, but the row still has progress to show
+  // Short windows hide the line under a ready file; not when it says this.
+  const tell = again || f.reread?.state === 'failed'
   const removeLabel = `${busy ? 'Cancel and remove' : 'Remove'} ${f.filename}`
 
   return (
-    <div className={`doc doc--${status.tone}${removing ? ' doc--removing' : ''}${picked ? ' doc--picked' : ''}${again ? ' doc--again' : ''}`} aria-busy={busy || removing || undefined}>
+    <div className={`doc doc--${status.tone}${removing ? ' doc--removing' : ''}${picked ? ' doc--picked' : ''}${tell ? ' doc--tell' : ''}`} aria-busy={busy || removing || undefined}>
       <FileText {...ICON} />
       <div className="doc-m">
         {/* A scan still being read, or one that failed, has nothing to show. */}

@@ -73,6 +73,14 @@ describe('Library', () => {
     expect(screen.queryByText(/OCR/)).not.toBeInTheDocument()
   })
 
+  it('keeps the status line in short windows when it says more than a count', () => {
+    // styles.css hides .doc-s of ready rows there, except on .doc--tell.
+    const row = (name, state) => ({ ...ready, file_id: name, filename: name, reread: state && { state, progress: null } })
+    lib([row('a.pdf', 'failed'), row('b.pdf', 'reading'), row('c.pdf', 'waiting'), row('d.pdf', 'done'), row('e.pdf', null)])
+    const told = [...document.querySelectorAll('.doc--tell .doc-n')].map(n => n.textContent)
+    expect(told).toEqual(['a.pdf', 'b.pdf', 'c.pdf'])
+  })
+
   it('picks a document that is ready, and only that', () => {
     const onPick = vi.fn()
     lib([ready, reading, failed], { onPick, pickedId: 'f1' })
