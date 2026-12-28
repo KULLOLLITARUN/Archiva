@@ -2,6 +2,9 @@ fastapi==0.111.0
 uvicorn==0.29.0
 python-multipart==0.0.9
 groq==0.9.0
+# groq 0.9.0 accepts any httpx below 1 but crashes on start with 0.28 and later
+# ("unexpected keyword argument 'proxies'"). Remove together with a newer groq.
+httpx==0.27.0
 rank-bm25==0.2.2
 python-dotenv==1.0.1
 pydantic==2.7.1
