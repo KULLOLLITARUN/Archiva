@@ -9,6 +9,7 @@ Fix #2 (embedding race): each add_file() embeds its document on a background
 Cleanup: ScopedDocStore and multi-tenant scoping removed (auth fully removed).
 """
 
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -18,6 +19,37 @@ from rank_bm25 import BM25Okapi
 
 from config import MAX_TOTAL_CHUNKS
 from ingestion.embedder import build_bm25_index
+
+PREVIEW_CHARS = 700   # about what fits on the page the UI draws for a document
+
+
+def opening_text(file_id: str, chunks: List[dict]) -> str:
+    """
+    The first lines of a document, so the UI can show its real first page.
+
+    Reads whole parent sections, not the overlapping search chunks. The order
+    comes from each chunk's page and id: Postgres returns a file's chunks in no
+    promised order, and the page must not change after a restart.
+    """
+    def position(chunk: dict) -> tuple:
+        own_id = str(chunk.get("chunk_id", "")).removeprefix(file_id)
+        return (chunk.get("metadata", {}).get("page") or 0, [int(n) for n in re.findall(r"\d+", own_id)])
+
+    sections: List[str] = []
+    length = 0
+    for chunk in sorted(chunks, key=position):
+        text = (chunk.get("metadata", {}).get("parent_text") or chunk.get("text") or "").strip()
+        if not text or text in sections:
+            continue
+        sections.append(text)
+        length += len(text)
+        if length >= PREVIEW_CHARS:
+            break
+
+    text = "\n\n".join(sections)
+    if len(text) <= PREVIEW_CHARS:
+        return text
+    return text[:PREVIEW_CHARS].rsplit(None, 1)[0] + "…"   # never half a word
 
 
 class MultiDocStore:
@@ -152,6 +184,7 @@ class MultiDocStore:
             "uploaded_at": uploaded_at,
             "status":      "active",
             "ocr":         ocr,
+            "preview":     opening_text(file_id, chunks),
         }
 
         self.files[file_id] = file_record

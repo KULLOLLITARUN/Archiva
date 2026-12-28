@@ -686,6 +686,7 @@ async def docs_loaded() -> DocsLoadedResponse:
                 "uploaded_at": f["uploaded_at"],
                 "status":      "ready",
                 "ocr":         f.get("ocr", False),   # read from a scan
+                "preview":     f.get("preview", ""),  # its first lines
             }
             for f in store_files if f.get("status") == "active"
         ]
@@ -902,25 +903,30 @@ async def get_suggestions(request: Request) -> dict:
         from retrieval.search import hybrid_retrieve
         from retrieval.reranker import rerank as _rerank
 
-        def _prompt_is_answerable(question: str) -> bool:
+        def _best_match(question: str) -> tuple[bool, str | None]:
+            """(answerable, file name of the best passage - None when not known)."""
             try:
                 candidates = hybrid_retrieve(question, store, top_k=SUGGESTION_CE_TOP_N)
                 if not candidates:
-                    return False
+                    return False, None
                 ranked = _rerank(candidates, query=question, final_k=SUGGESTION_CE_TOP_N)
                 if not ranked:
-                    return False
+                    return False, None
                 best_score = ranked[0].get("reranker_score", ranked[0].get("score", -99.0))
-                return best_score >= SUGGESTION_MIN_SCORE
+                return best_score >= SUGGESTION_MIN_SCORE, ranked[0].get("metadata", {}).get("filename")
             except Exception:
-                return True   # fail open — keep the prompt if check errors
+                return True, None   # fail open — keep the prompt if check errors
 
         def _validate_topics() -> list:
             validated = []
             for topic in clean:
-                good_prompts = [p for p in topic["prompts"] if _prompt_is_answerable(p)]
-                if good_prompts:
-                    validated.append({**topic, "prompts": good_prompts})
+                matches = [(p, *_best_match(p)) for p in topic["prompts"]]
+                kept = [(p, filename) for p, answerable, filename in matches if answerable]
+                if kept:
+                    # "files" runs parallel to "prompts": the UI shows which
+                    # document each question is about.
+                    validated.append({**topic, "prompts": [p for p, _ in kept],
+                                      "files": [filename for _, filename in kept]})
             return validated
 
         validated = await event_loop.run_in_executor(None, _validate_topics)
