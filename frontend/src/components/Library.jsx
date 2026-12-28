@@ -5,8 +5,9 @@
  * comes to the front, in a conversation its cited passage is shown. A row
  * carries the numbers the answer on screen cites it by.
  *
- * Scans are OCR'd in the background; App polls /docs-loaded while any are
- * processing, so the progress here moves without this component polling.
+ * Scans are OCR'd in the background, and PDFs may be read a second time in
+ * detail; App polls /docs-loaded meanwhile, so the progress here moves without
+ * this component polling.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -14,7 +15,7 @@ import { FileText, Plus, X } from 'lucide-react'
 import { stagger } from 'animejs'
 import { apiDeleteFile, apiUpload } from '../api.js'
 import FileName from './FileName.jsx'
-import { ACCEPT_ATTR, docStatus, isAccepted } from '../docs.js'
+import { ACCEPT_ATTR, docStatus, isAccepted, isBeingReadAgain } from '../docs.js'
 import { go } from '../motion.js'
 
 const ICON = { size: 19, strokeWidth: 1.8, className: 'ico', 'aria-hidden': true }
@@ -23,10 +24,11 @@ function DocRow({ f, picked, cites, confirming, removing, onPick, onAskRemove, o
   const status = docStatus(f)
   const busy = f.status === 'processing'
   const ready = status.tone === 'ok'
+  const again = isBeingReadAgain(f)     // ready, but the row still has progress to show
   const removeLabel = `${busy ? 'Cancel and remove' : 'Remove'} ${f.filename}`
 
   return (
-    <div className={`doc doc--${status.tone}${removing ? ' doc--removing' : ''}${picked ? ' doc--picked' : ''}`} aria-busy={busy || removing || undefined}>
+    <div className={`doc doc--${status.tone}${removing ? ' doc--removing' : ''}${picked ? ' doc--picked' : ''}${again ? ' doc--again' : ''}`} aria-busy={busy || removing || undefined}>
       <FileText {...ICON} />
       <div className="doc-m">
         {/* A scan still being read, or one that failed, has nothing to show. */}
@@ -42,9 +44,9 @@ function DocRow({ f, picked, cites, confirming, removing, onPick, onAskRemove, o
         ) : (
           <>
             <div className="doc-s">{status.text}{ready && f.ocr && ', from a scan'}</div>
-            {busy && (
+            {(busy || again) && (
               <div className={`progress${status.progress == null ? ' progress--wait' : ''}`}
-                role="progressbar" aria-label={`OCR progress for ${f.filename}`}
+                role="progressbar" aria-label={`${again ? 'Detailed reading of' : 'OCR progress for'} ${f.filename}`}
                 aria-valuemin={0} aria-valuemax={100}
                 aria-valuenow={status.progress == null ? undefined : Math.round(status.progress * 100)}>
                 <i style={status.progress == null ? undefined : { width: `${Math.max(4, status.progress * 100)}%` }} />

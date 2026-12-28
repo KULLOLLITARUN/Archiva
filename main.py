@@ -46,7 +46,7 @@ from retrieval.warmup import warm_up_models
 from ingestion.parser import parse_file, SUPPORTED_EXTENSIONS, compute_hash
 from ingestion.chunker import chunk_document
 from ingestion.reingest import save_uploaded_file, refresh_all_from_disk
-from ingestion import ocr_jobs
+from ingestion import docling_jobs, ocr_jobs
 from chatbot.memory import ConversationMemory, make_memory
 from cache.semantic_cache import semantic_cache
 from chatbot.export import to_markdown, to_pdf
@@ -82,6 +82,12 @@ def _suggestions_fingerprint() -> str:
     return ",".join(sorted(store.files.keys()))
 
 
+def _continue_background_jobs() -> None:
+    """Take over OCR jobs whose owner died, and start the next PDF waiting for Docling."""
+    ocr_jobs.resume_interrupted(store)
+    docling_jobs.start_next(store)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global store, memory
@@ -109,18 +115,19 @@ async def lifespan(app: FastAPI):
         print(f"[Warn] Could not load store from Postgres ({e}). Starting empty.")
 
     # Multi-process: keep this worker's in-memory store in step with Postgres.
-    # Each tick also lets this worker take over OCR jobs whose owner died.
+    # Each tick also lets this worker pick up background jobs nobody is doing.
     synchronizer.attach(
         store, loaded_version,
         on_change=semantic_cache.clear,   # cached answers may cite changed documents
-        on_tick=lambda: ocr_jobs.resume_interrupted(store),
+        on_tick=_continue_background_jobs,
     )
 
-    # Finish OCR jobs a previous run was killed in the middle of.
+    # Finish the background jobs a previous run was killed in the middle of.
+    docling_jobs.allow_starting()
     try:
-        ocr_jobs.resume_interrupted(store)
+        _continue_background_jobs()
     except Exception as e:
-        print(f"[Warn] Could not resume OCR jobs ({e}).")
+        print(f"[Warn] Could not resume background jobs ({e}).")
 
     memory = make_memory()
 
@@ -136,6 +143,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        docling_jobs.stop()
         if sync_task is not None:
             sync_task.cancel()
             try:
@@ -591,6 +599,9 @@ async def upload_file(
     # in-memory/in-store even if this write fails.
     try:
         save_uploaded_file(content, file_id, file_type, UPLOADED_DOCS_DIR)
+        # Searchable from here on. Docling reads the saved copy again later.
+        if ext == ".pdf" and docling_jobs.ready():
+            store.files[file_id]["reread"] = "waiting"
     except Exception as exc:
         print(f"[WARN] Failed to persist uploaded file {filename!r} for reingestion: {exc}")
 
@@ -600,6 +611,11 @@ async def upload_file(
         return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
                               status="error",
                               message=f"Indexed but failed to persist to database: {exc}")
+
+    try:
+        docling_jobs.start_next(store)
+    except Exception as exc:      # the next sync tick tries again
+        print(f"[WARN] Could not start the second reading of {filename!r}: {exc}")
 
     return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
                           status="ok", message=f"Successfully indexed {len(chunks)} chunks.")
@@ -687,6 +703,7 @@ async def docs_loaded() -> DocsLoadedResponse:
                 "status":      "ready",
                 "ocr":         f.get("ocr", False),   # read from a scan
                 "preview":     f.get("preview", ""),  # its first lines
+                "reread":      docling_jobs.public_state(f),   # second reading by Docling, or null
             }
             for f in store_files if f.get("status") == "active"
         ]

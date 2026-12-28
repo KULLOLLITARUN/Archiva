@@ -38,8 +38,17 @@ export function docBadge(f) {
 }
 
 /**
+ * A PDF can be asked about at once and is then read again, more slowly, to get
+ * its tables right. /docs-loaded reports that as `reread` ({ state, progress }),
+ * null when it isn't set up on the server or the file was never queued for it.
+ */
+export function isBeingReadAgain(f) {
+  return f.status === 'ready' && ['waiting', 'reading'].includes(f.reread?.state)
+}
+
+/**
  * Status line and progress (0..1, or null when unknown) for a library row.
- * progress is [pages_done, pages_total] while OCR runs, null while queued.
+ * progress is [pages_done, pages_total] while a file is read, null while queued.
  */
 export function docStatus(f) {
   if (f.status === 'processing') {
@@ -49,6 +58,15 @@ export function docStatus(f) {
       : { tone: 'busy', text: 'Queued for OCR', progress: null }
   }
   if (f.status === 'failed') return { tone: 'bad', text: f.message || 'Processing failed' }
+  const again = f.reread?.state
+  if (isBeingReadAgain(f)) {
+    const [done, total] = f.reread.progress || []
+    // No-break spaces: in the narrow column the count goes to the next line whole.
+    const text = again === 'waiting' ? 'Ready. Detailed reading: queued'
+      : total ? `Ready. Detailed reading: ${`${done} of ${total} pages`.replaceAll(' ', '\u00a0')}` : 'Ready. Detailed reading: starting'
+    return { tone: 'ok', text, progress: total ? done / total : null }
+  }
   const n = f.chunk_count ?? 0
-  return { tone: 'ok', text: `${n.toLocaleString()} passage${n === 1 ? '' : 's'}` }
+  const how = again === 'done' ? ', read in detail' : again === 'failed' ? '. Detailed reading failed' : ''
+  return { tone: 'ok', text: `${n.toLocaleString()} passage${n === 1 ? '' : 's'}${how}` }
 }

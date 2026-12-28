@@ -144,6 +144,18 @@ OCR_MIN_LINE_CONFIDENCE = float(os.getenv("OCR_MIN_LINE_CONFIDENCE", 0.6))
 # long without renewing (crash, hang) another worker may take the job over.
 OCR_LEASE_SECONDS       = float(os.getenv("OCR_LEASE_SECONDS", 120))
 
+# ── Docling (better reading of PDF tables and headings) ───────────────────────
+# Off unless DOCLING_DIR names the folder setup_docling.py filled. A PDF is
+# searchable at once from the quick parser; Docling then reads it again as a
+# background job (ingestion/docling_jobs.py), about 5 seconds a page, and its
+# passages replace the quick ones when it is done.
+DOCLING_DIR       = os.getenv("DOCLING_DIR", "").strip()
+# Pages after this one keep the quick reading.
+DOCLING_MAX_PAGES = int(os.getenv("DOCLING_MAX_PAGES", 200))
+# Docling is stopped if no page finishes for this long. Loading its models
+# comes before the first page and took up to 45 s on a laptop.
+DOCLING_STALL_SECONDS = float(os.getenv("DOCLING_STALL_SECONDS", 300))
+
 # ── Multi-process operation ────────────────────────────────────────────────────
 # Each worker process keeps its own in-memory copy of the document store.
 # Every STORE_SYNC_INTERVAL_S seconds it compares Postgres's store_version

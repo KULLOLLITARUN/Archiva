@@ -30,6 +30,16 @@ describe('docs helpers', () => {
     expect(docStatus({ status: 'failed' }).text).toBe('Processing failed')
   })
 
+  it('says how far a second, detailed reading is, and how it ended', () => {
+    const pdf = reread => docStatus({ ...ready, filename: 'guide.pdf', reread })
+    expect(pdf({ state: 'waiting', progress: null })).toEqual({ tone: 'ok', text: 'Ready. Detailed reading: queued', progress: null })
+    expect(pdf({ state: 'reading', progress: null }).text).toBe('Ready. Detailed reading: starting')
+    expect(pdf({ state: 'reading', progress: [10, 40] })).toEqual({ tone: 'ok', text: 'Ready. Detailed reading: 10\u00a0of\u00a040\u00a0pages', progress: 0.25 })
+    expect(pdf({ state: 'done', progress: null }).text).toBe('49 passages, read in detail')
+    expect(pdf({ state: 'failed', progress: null }).text).toBe('49 passages. Detailed reading failed')
+    expect(pdf(null).text).toBe('49 passages')      // not set up: nothing is claimed
+  })
+
   it('badges by extension, and scans in progress as OCR', () => {
     expect(docBadge(ready)).toEqual({ type: 'doc', label: 'DOC' })
     expect(docBadge({ filename: 'notes.md', status: 'ready' })).toEqual({ type: 'txt', label: 'MD' })
@@ -51,6 +61,16 @@ describe('Library', () => {
     expect(screen.getByRole('progressbar', { name: 'OCR progress for scan2.pdf' })).not.toHaveAttribute('aria-valuenow')
     expect(screen.getByText('OCR found no readable text')).toBeInTheDocument()
     expect(screen.getByLabelText('Cancel and remove scan.pdf')).toBeInTheDocument()
+  })
+
+  it('shows a detailed reading in progress on a document that can already be used', () => {
+    const onPick = vi.fn()
+    lib([{ ...ready, filename: 'guide.pdf', reread: { state: 'reading', progress: [10, 40] } }], { onPick })
+    expect(screen.getByRole('progressbar', { name: 'Detailed reading of guide.pdf' })).toHaveAttribute('aria-valuenow', '25')
+    fireEvent.click(screen.getByRole('button', { name: 'guide.pdf' }))
+    expect(onPick).toHaveBeenCalled()
+    expect(screen.getByLabelText('Remove guide.pdf')).toBeInTheDocument()
+    expect(screen.queryByText(/OCR/)).not.toBeInTheDocument()
   })
 
   it('picks a document that is ready, and only that', () => {

@@ -154,13 +154,15 @@ class MultiDocStore:
         file_type: str = "txt",
         uploaded_at: Optional[str] = None,
         ocr: bool = False,
+        reread: Optional[str] = None,
     ) -> Tuple[Optional[str], str]:
         """
         Add a file and its chunks; rebuild BM25 index; trigger embedding precompute.
 
         uploaded_at defaults to now; reloading from Postgres passes the stored
         upload time so it doesn't reset on every restart. ocr marks text that
-        came from OCR (a scanned PDF).
+        came from OCR (a scanned PDF). reread is where a second reading by
+        Docling stands (db/schema.sql), None if none was asked for.
 
         Returns:
             (file_id, "ok")         – success
@@ -184,6 +186,7 @@ class MultiDocStore:
             "uploaded_at": uploaded_at,
             "status":      "active",
             "ocr":         ocr,
+            "reread":      reread,
             "preview":     opening_text(file_id, chunks),
         }
 
@@ -203,6 +206,28 @@ class MultiDocStore:
         self._embed_threads[file_id] = self._trigger_embedding_precompute(chunks)
 
         return file_id, "ok"
+
+    def replace_chunks(self, file_id: str, chunks: List[dict]) -> bool:
+        """
+        Swap a file's passages for a better reading of the same file. Its
+        record, upload time and place in the list stay. False (and nothing
+        changed) if the library has no room for them.
+
+        Embed the new chunks first: searches wait for missing embeddings.
+        """
+        others = [c for c in self.chunks if c["metadata"]["file_id"] != file_id]
+        if len(others) + len(chunks) > MAX_TOTAL_CHUNKS:
+            return False
+
+        everything = others + chunks
+        index = build_bm25_index(everything) if everything else None
+        # Together and last, so a search on another thread has the least chance
+        # of pairing the old index with the new passages.
+        self.chunks, self._bm25 = everything, index
+        self._chunk_hashes = {h for c in everything if (h := c["metadata"].get("content_hash", ""))}
+        self._embed_threads[file_id] = self._trigger_embedding_precompute(chunks)
+        self.files[file_id].update(chunk_count=len(chunks), preview=opening_text(file_id, chunks))
+        return True
 
     def delete_file(self, file_id: str) -> bool:
         if file_id not in self.files:

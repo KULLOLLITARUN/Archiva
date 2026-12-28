@@ -100,6 +100,17 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS ocr_heartbeat TIMESTAMPTZ;
 -- Documents indexed before this column existed default to false.
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS ocr BOOLEAN NOT NULL DEFAULT false;
 
+-- Whether a PDF is to be read again by Docling (ingestion/docling_jobs.py). The
+-- document stays 'ready' and searchable throughout, so this is not a status:
+-- NULL      - not asked for (every document from before this column existed)
+-- 'waiting' - queued or being read
+-- 'done'    - its passages come from Docling
+-- 'failed'  - Docling could not read it; the quick reading is kept
+-- The job is owned through ocr_worker / ocr_heartbeat, like an OCR job. A
+-- document is never in both: OCR only touches 'processing' rows, this only
+-- 'ready' ones.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS reread TEXT;
+
 -- ── Chat sessions ───────────────────────────────────────────────────────────────
 -- Replaces sessions.json. That file was rewritten whole on every message, so
 -- two processes silently overwrote each other's turns; a row per session

@@ -57,6 +57,22 @@ describe('App', () => {
     expect(screen.getByRole('heading', { name: 'leave.txt' })).toBeInTheDocument()
   })
 
+  it('follows a detailed reading until it is finished, then stops asking', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const guide = reread => ({ files: [{ ...file('f1', 'guide.pdf'), reread }], total_files: 1, total_chunks: 2 })
+      api.apiGetFiles.mockResolvedValueOnce(guide({ state: 'reading', progress: [1, 4] }))
+        .mockResolvedValue(guide({ state: 'done', progress: null }))
+      render(<App />)
+      expect(await screen.findByText('Ready. Detailed reading: 1 of 4 pages')).toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(3100))
+      expect(screen.getByText('2 passages, read in detail')).toBeInTheDocument()
+      const asked = api.apiGetFiles.mock.calls.length
+      await act(() => vi.advanceTimersByTimeAsync(9000))
+      expect(api.apiGetFiles.mock.calls.length).toBe(asked)
+    } finally { vi.useRealTimers() }
+  })
+
   it('keeps a question typed while the answer is on its way, without sending it', async () => {
     render(<App />)
     const finish = await ask()

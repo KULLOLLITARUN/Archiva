@@ -15,7 +15,8 @@ const STEPS = [
     title: 'Add documents',
     body: <>Click <b>Add documents</b> in the library on the left, or drop files onto it. On a phone, open
       the menu first. PDF, Word (.docx), text, Markdown, CSV and HTML are ready within moments; scanned
-      PDFs are read with OCR in the background, and their row shows the page it&rsquo;s on.</>,
+      PDFs are read with OCR in the background, and their row shows the page it&rsquo;s on. Where detailed reading is set up, other PDFs are then read once
+      more to get their tables right; you can ask about them meanwhile.</>,
   },
   {
     title: 'Ask a question',

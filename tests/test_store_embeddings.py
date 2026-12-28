@@ -54,7 +54,7 @@ def saved(monkeypatch):
     """What sync_file_to_postgres() wrote: file_id -> each chunk's embedding at that moment."""
     written = {}
 
-    def replace_document(file_id, filename, file_type, content_hash, chunks, ocr=False):
+    def replace_document(file_id, filename, file_type, content_hash, chunks, ocr=False, reread=None):
         written[file_id] = [chunk.get("_embedding") for chunk in chunks]
 
     monkeypatch.setattr(store_sync.pg, "db_replace_document", replace_document)

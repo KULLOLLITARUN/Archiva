@@ -18,6 +18,7 @@ import {
   streamChat, apiGetFiles, apiGetSuggestions, waitForBackend, apiExportConversation, apiGetConversation,
 } from './api.js'
 import { turnsToMessages } from './history.js'
+import { isBeingReadAgain } from './docs.js'
 import { plural } from './text.js'
 import { useTheme } from './theme.js'
 import { useMedia, NARROW } from './useMedia.js'
@@ -104,16 +105,17 @@ export default function App() {
   }, [refreshDocs, refreshSuggestions])
   useEffect(() => () => cancelStreamRef.current?.(), [])
 
-  // Scanned PDFs are OCR'd in the background: poll while any document is
-  // still processing, and refresh suggestions once the last one finishes
-  // (it only becomes searchable at that point).
+  // Scanned PDFs are OCR'd in the background and others may be read again in
+  // detail: poll while either is going on. Suggestions are refreshed only when
+  // the last scan finishes, as it only becomes searchable at that point.
   const hasProcessing = (docsInfo.files || []).some(f => f.status === 'processing')
+  const hasWork = hasProcessing || (docsInfo.files || []).some(isBeingReadAgain)
   const wasProcessingRef = useRef(false)
   useEffect(() => {
-    if (!hasProcessing) return undefined
+    if (!hasWork) return undefined
     const id = setInterval(refreshDocs, 3000)
     return () => clearInterval(id)
-  }, [hasProcessing, refreshDocs])
+  }, [hasWork, refreshDocs])
   useEffect(() => {
     if (wasProcessingRef.current && !hasProcessing) refreshSuggestions()
     wasProcessingRef.current = hasProcessing
