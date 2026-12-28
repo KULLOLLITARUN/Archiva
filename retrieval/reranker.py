@@ -10,19 +10,19 @@ Upgrade (Part 4):
     gracefully falls back to score-sort (original behaviour).
 """
 
+import importlib.util
 import threading
 from typing import List, Optional
 
 from config import FINAL_K, CROSS_ENCODER_MODEL, CROSS_ENCODER_TOP_N
+from retrieval.model_loading import load_local_first
 
-# ── Graceful import ────────────────────────────────────────────────────────────
+# ── Is the library installed? ──────────────────────────────────────────────────
 
-try:
-    from sentence_transformers import CrossEncoder as _CrossEncoder
-    _CE_AVAILABLE = True
-except ImportError:
-    _CE_AVAILABLE = False
-    _CrossEncoder = None   # type: ignore[misc,assignment]
+# Only looked up here, imported in _load(). main.py imports this module, and the
+# import alone takes about 8 s (it pulls in torch), so doing it here kept the
+# server from answering anything until it was done.
+_CE_AVAILABLE = importlib.util.find_spec("sentence_transformers") is not None
 
 
 # ── Deduplication (unchanged) ─────────────────────────────────────────────────
@@ -66,7 +66,8 @@ class CrossEncoderReranker:
                 return
             try:
                 print(f"  [DL]  [reranker] Loading cross-encoder: {self._model_name}")
-                self._model = _CrossEncoder(self._model_name)
+                from sentence_transformers import CrossEncoder
+                self._model = load_local_first(CrossEncoder, self._model_name)
                 print("  [OK]  [reranker] Cross-encoder ready.")
             except Exception as exc:
                 print(f"  [WARN]  [reranker] Cross-encoder load failed: {exc} — using score-sort fallback.")

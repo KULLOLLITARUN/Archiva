@@ -6,6 +6,11 @@ in this suite loads the ML models either): CrossEncoderReranker instances
 here have their `_model`/`_available` set directly so behavior is
 verified without any network/disk model load."""
 
+import subprocess
+import sys
+from pathlib import Path
+
+from retrieval.model_loading import load_local_first
 from retrieval.reranker import CrossEncoderReranker, deduplicate
 
 
@@ -82,3 +87,40 @@ def test_rerank_falls_back_on_model_predict_exception():
     chunks = [_chunk("a"), _chunk("b")]
     result = reranker.rerank(query="q", chunks=chunks, top_k=2)
     assert result == chunks[:2]
+
+
+# ── Startup cost ─────────────────────────────────────────────────────────────
+
+def test_starting_the_app_does_not_load_the_ml_library():
+    # Importing it takes about 8 s, and the server answers nothing until
+    # main.py is imported. A fresh interpreter, because other tests may have
+    # loaded it into this one already.
+    code = "import sys, main; print('LOADED' if 'sentence_transformers' in sys.modules else 'NOT LOADED')"
+    out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent,
+                         capture_output=True, text=True, timeout=120)
+    assert out.stdout.strip().endswith("NOT LOADED"), out.stdout + out.stderr
+
+
+def test_rerank_falls_back_when_the_library_cannot_be_imported(monkeypatch):
+    monkeypatch.setitem(sys.modules, "sentence_transformers", None)   # makes the import fail
+    reranker = CrossEncoderReranker()
+    reranker._available = True
+
+    chunks = [_chunk("a"), _chunk("b"), _chunk("c")]
+    assert reranker.rerank(query="q", chunks=chunks, top_k=2) == chunks[:2]
+    assert reranker._available is False   # and it isn't tried again on every question
+
+
+def test_a_model_on_disk_is_opened_without_going_online():
+    calls = []
+    load_local_first(lambda name, **kw: calls.append((name, kw)), "some/model")
+    assert calls == [("some/model", {"local_files_only": True})]
+
+
+def test_a_model_that_is_not_on_disk_is_downloaded():
+    def model(name, local_files_only=False):
+        if local_files_only:
+            raise OSError("not in the local cache")
+        return f"downloaded {name}"
+
+    assert load_local_first(model, "some/model") == "downloaded some/model"

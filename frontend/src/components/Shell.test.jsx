@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import TopBar from './TopBar.jsx'
 import Sidebar from './Sidebar.jsx'
+import { apiHealth } from '../api.js'
 
-vi.mock('../api.js', () => ({ apiHealth: () => Promise.resolve({}) }))
+vi.mock('../api.js', () => ({ apiHealth: vi.fn(() => Promise.resolve({})) }))
 
 const docsInfo = { files: [], total_files: 2, total_chunks: 1048 }
 
@@ -15,6 +16,23 @@ function topBar(props = {}) {
 }
 
 describe('TopBar', () => {
+  it('does not say "Offline" once the server it was waiting for has answered', async () => {
+    // start.bat opens the page and the server together, so the page is often first.
+    apiHealth.mockRejectedValueOnce(new Error('not up yet'))
+    const bar = status => (
+      <TopBar summary="" backendStatus={status} hasMessages={false} sourceOpen={false}
+        onMenu={() => {}} onToggleSource={() => {}} onExport={() => {}} />
+    )
+    const { rerender } = render(bar('Connecting…'))
+    await act(async () => {})
+    expect(screen.getByRole('status')).toHaveTextContent('Connecting…')
+    apiHealth.mockReset()
+    apiHealth.mockResolvedValue({})
+    rerender(bar(''))
+    await act(async () => {})
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  })
+
   it('hides export and the source toggle before the first message', () => {
     topBar()
     expect(screen.queryByLabelText('Export conversation')).not.toBeInTheDocument()

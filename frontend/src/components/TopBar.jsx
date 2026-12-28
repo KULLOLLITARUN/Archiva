@@ -13,14 +13,17 @@ import { BRAND } from '../brand.js'
 
 const ICON = { size: 19, strokeWidth: 1.8, className: 'ico', 'aria-hidden': true }
 
-function useOnline() {
+/** `starting`: the server hasn't answered App yet. App says so itself, and a check
+ *  that failed then would show "Offline" for 30 s after the server came up. */
+function useOnline(starting) {
   const [online, setOnline] = useState(true)
   useEffect(() => {
+    if (starting) return undefined
     const check = () => apiHealth().then(() => setOnline(true)).catch(() => setOnline(false))
     check()
     const id = setInterval(check, 30_000)
     return () => clearInterval(id)
-  }, [])
+  }, [starting])
   return online
 }
 
@@ -58,7 +61,7 @@ function ExportMenu({ onExport }) {
 export default function TopBar({
   summary, backendStatus, hasMessages, sourceOpen, menuOpen = false, onMenu, onToggleSource, onExport,
 }) {
-  const online = useOnline()
+  const online = useOnline(Boolean(backendStatus))
   const status = backendStatus || (online ? '' : 'Offline. Trying to reconnect.')
 
   return (

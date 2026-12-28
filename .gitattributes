@@ -3,3 +3,6 @@
 *.docx binary
 *.pkl  binary
 *.db   binary
+
+# cmd.exe can miss a label (goto, call :name) in a file with Unix line endings.
+*.bat text eol=crlf

@@ -37,6 +37,7 @@ except ImportError:
     diskcache = None        # type: ignore[assignment]
 
 from config import DENSE_MODEL, EMBEDDING_CACHE_DIR
+from retrieval.model_loading import load_local_first
 
 
 # ── Embedder singleton ────────────────────────────────────────────────────────
@@ -65,7 +66,7 @@ class SentenceTransformerEmbedder:
             if self._model is not None:
                 return  # double-checked locking
             print(f"  [DL]  [dense] Loading sentence-transformer: {self._model_name}")
-            self._model = SentenceTransformer(self._model_name)
+            self._model = load_local_first(SentenceTransformer, self._model_name)
             if _CACHE_AVAILABLE:
                 self._cache = diskcache.Cache(self._cache_dir)
             print(f"  [OK]  [dense] Model ready.")
