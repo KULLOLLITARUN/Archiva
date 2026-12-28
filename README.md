@@ -10,7 +10,7 @@ failures before ever returning an answer.
 > service. See [Known Limitations](#known-limitations-deliberate-not-oversights)
 > before deploying it anywhere other endpoints can reach.
 
-CI: the full test suite (644 tests) runs on every push/PR via
+CI: the full test suite (674 tests) runs on every push/PR via
 `.github/workflows/tests.yml`, including a real Postgres service — no
 Groq API key required, every LLM call in the suite is mocked.
 
@@ -47,11 +47,12 @@ Context Optimizer: injection screening → MMR diversification →
                     compression → parent-section expansion → citations
    │
    ▼
-Router ── complex/long query ──→ strong model
-       └── simple             ──→ fast model
+Router ── complex/long query or weak match ──→ strong model
+       └── good match (reranker score)      ──→ fast model
    │
    ▼
-LLM Call (Groq, multi-key rotation + retry/backoff)
+LLM Call (Groq, multi-key rotation + retry/backoff; the other model
+          answers when the chosen one is out of requests)
    │
    ▼
 Reflection (deterministic: overlap ratio, number-grounding, contradiction
@@ -241,10 +242,13 @@ rag_agentic/
 │
 ├── eval/                   ← Offline quality regression harnesses
 │   ├── run_eval.py             retrieval quality (no API key)
+│   ├── run_public_eval.py      does the right section reach the AI? 68 questions
+│   │                           on long public documents (no API key)
 │   ├── run_answer_eval.py      end-to-end answer quality (live Groq calls)
 │   ├── golden_queries.json, answer_baseline.json, fixtures/
+│   ├── public_cases.json, public_baseline.json, public_docs/
 │
-├── tests/                  ← 644 tests, unit + HTTP integration + Postgres
+├── tests/                  ← 674 tests, unit + HTTP integration + Postgres
 ├── .github/workflows/       ← CI (runs a Postgres service too)
 │
 └── frontend/                ← React + Vite UI
@@ -337,9 +341,15 @@ explanations. The most commonly tuned:
 
 ```bash
 pip install -r requirements.txt   # includes pytest
-pytest -v                          # 644 tests, no API key needed
+pytest -v                          # 674 tests, no API key needed
 python eval/run_eval.py            # retrieval-quality report (BM25 + hybrid/dense)
+python eval/run_public_eval.py     # harder: 68 questions on long public documents
 ```
+
+Run `run_public_eval.py` before and after any change to search, chunking or
+models. It uses the app's own retrieval code without calling the AI, takes about
+a minute and a half, and lists which questions were gained or lost compared with
+`eval/public_baseline.json`.
 
 ### Answer-quality eval (live)
 
@@ -350,6 +360,8 @@ PYTHONIOENCODING=utf-8 python eval/run_answer_eval.py
 Runs every case in the answer suite through the full pipeline against the
 real Groq API and compares the result with `eval/answer_baseline.json`
 (pass rate, tokens and latency per case, newly failing / passing cases).
+Add `--store public --cases eval/public_cases.json` to grade answers to the
+harder questions; that is 73 cases, most of a day's free Groq requests.
 It needs `GROQ_API_KEY`, so CI doesn't run it. It takes 10-15 minutes on
 Groq's free tier (8000 tokens/min); short rate-limit waits are absorbed by
 the worker's retry. `--only` / `--case` run a subset, and
