@@ -4,9 +4,11 @@
  * conversation; on phones App puts it inside the turn, under the answer.
  */
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import FileName from './FileName.jsx'
+import PdfPage from './PdfPage.jsx'
 import { BlankStack, FacingStack } from './PageStack.jsx'
 import { buildEvidence, highlight } from '../evidence.js'
 import { reducedMotion } from '../motion.js'
@@ -66,6 +68,7 @@ function Turner({ i, count, onTurn }) {
  */
 export default function Source({ message, waiting = false, n = 1, onTurn, inline = false, jump }) {
   const ref = useRef(null)
+  const [pageOpen, setPageOpen] = useState(false)
   const ev = useMemo(() => (message ? buildEvidence(message) : null), [message])
 
   useEffect(() => {
@@ -76,6 +79,8 @@ export default function Source({ message, waiting = false, n = 1, onTurn, inline
   const p = passages[n - 1] || passages[0]
   const why = p ? null : waiting ? 'waiting' : NOTHING[ev?.kind] ? ev.kind : 'other'
   if (inline && !p && !waiting) return null   // the answer right above already says so
+
+  const weak = ev?.kind === 'unverified' || ev?.kind === 'unrecorded'
 
   return (
     <aside ref={ref} id="source" className={`src${inline ? ' src--inline' : ''}`} aria-label="Source">
@@ -90,9 +95,15 @@ export default function Source({ message, waiting = false, n = 1, onTurn, inline
               {/* Matches are ranked against each other, so one alone has no rank to show. */}
               <p>{[p.page != null && `Page ${p.page}`, passages.length > 1 && p.relLabel].filter(Boolean).join(', ')}</p>
               {passages.length > 1 && <Turner i={p.n - 1} count={passages.length} onTurn={onTurn} />}
+              {p.type === 'pdf' && p.fileId && p.page != null && (
+                <button type="button" className="link" onClick={() => setPageOpen(true)}>Open the PDF page</button>
+              )}
             </div>
           </div>
-          <Passage p={p} answer={message.content || ''} weak={ev.kind === 'unverified' || ev.kind === 'unrecorded'} />
+          <Passage p={p} answer={message.content || ''} weak={weak} />
+          {/* In the body: this column has a perspective, which would hold a fixed dialog inside it. */}
+          {pageOpen && createPortal(
+            <PdfPage passage={p} answer={message.content || ''} weak={weak} onClose={() => setPageOpen(false)} />, document.body)}
         </>
       )}
     </aside>

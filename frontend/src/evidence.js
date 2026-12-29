@@ -135,6 +135,7 @@ export function buildEvidence(m) {
       n: i + 1,
       filename: s.filename || 'Unknown',
       page: s.page,
+      fileId: s.file_id || null,   // not recorded for turns saved before pages could be opened
       type: fileType(s.filename),
       text: s.text || '',
       // Passages mark what was left out with their own "…". Conversations saved

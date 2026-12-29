@@ -38,14 +38,15 @@ from db.store_sync import (
 )
 from models.schemas import (
     ChatRequest, ChatResponse, SourceRef,
-    DeleteResponse, DocsLoadedResponse, HealthResponse,
+    DeleteResponse, DocsLoadedResponse, HealthResponse, PageMarksRequest,
     StatsResponse, UploadResponse,
 )
 from retrieval.store import MultiDocStore
 from retrieval.warmup import warm_up_models
 from ingestion.parser import parse_file, SUPPORTED_EXTENSIONS, compute_hash
 from ingestion.chunker import chunk_document
-from ingestion.reingest import save_uploaded_file, refresh_all_from_disk
+from ingestion.pdf_page import NoSuchPage, find_marks, page_image
+from ingestion.reingest import persisted_path, save_uploaded_file, refresh_all_from_disk
 from ingestion import docling_jobs, ocr_jobs
 from chatbot.memory import ConversationMemory, make_memory
 from cache.semantic_cache import semantic_cache
@@ -220,6 +221,7 @@ def _build_sources(chunks: list, answer: str = "") -> list:
             # reflection.py and validator.py check the answer against.
             "text":     supporting_excerpt(c.get("_context_text") or c["text"], answer, c["text"]),
             "score":    round(c["score"], 4),
+            "file_id":  c["metadata"].get("file_id"),
         })
     return sources
 
@@ -675,6 +677,44 @@ async def delete_file(request: Request, file_id: str) -> DeleteResponse:
 
     return DeleteResponse(file_id=file_id, deleted=True,
                           message="File and all its chunks removed successfully.")
+
+
+def _from_uploaded_pdf(file_id: str, read, *args):
+    """What *read(path, *args)* returns for the stored upload of a PDF in the library."""
+    # Only ids in the library: a removed document's upload is still on disk, but
+    # it must not stay readable. It also keeps other paths out.
+    record = store.files.get(file_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="This document is no longer in the library.")
+    if record["file_type"] != "pdf":
+        raise HTTPException(status_code=404, detail="Only PDFs have pages to open.")
+    path = persisted_path(UPLOADED_DOCS_DIR, file_id, "pdf")
+    if not os.path.exists(path):      # added from test_docs/, which keeps no copy
+        raise HTTPException(status_code=404, detail="The original PDF was not kept, so its pages can’t be shown.")
+    try:
+        return read(path, *args)
+    except NoSuchPage:
+        raise HTTPException(status_code=404, detail="The PDF has no such page.")
+    except Exception as exc:
+        print(f"  [WARN]  [pdf page] {file_id}: {exc}")
+        raise HTTPException(status_code=422, detail="This page could not be drawn.")
+
+
+# Plain functions, not async: drawing a page takes a moment, and FastAPI runs
+# these on a thread, so answers being streamed don't stop meanwhile.
+@app.get("/files/{file_id}/pages/{number}")
+@limiter.limit("120/minute")
+def get_pdf_page(request: Request, file_id: str, number: int) -> Response:
+    """A page of an uploaded PDF, as a PNG."""
+    return Response(_from_uploaded_pdf(file_id, page_image, number), media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=600"})
+
+
+@app.post("/files/{file_id}/pages/{number}/marks")
+@limiter.limit("120/minute")
+def find_pdf_page_marks(request: Request, file_id: str, number: int, passage: PageMarksRequest) -> dict:
+    """Where a cited passage's marked words are on that page (see ingestion/pdf_page.py)."""
+    return _from_uploaded_pdf(file_id, find_marks, number, [(p.text, p.mark) for p in passage.parts])
 
 
 @app.get("/docs-loaded", response_model=DocsLoadedResponse)

@@ -103,6 +103,27 @@ export async function apiGetFiles() {
   return res.json()
 }
 
+/** Address of a page of an uploaded PDF, as a picture. */
+export const pdfPageUrl = (fileId, page) => `${BASE}/files/${encodeURIComponent(fileId)}/pages/${page}`
+
+/**
+ * Where a passage's marked words are on that page: { pages, width, height,
+ * has_text, marks }. `parts` is what highlight() returns.
+ */
+export async function apiFindMarks(fileId, page, parts, signal) {
+  const res = await fetch(`${pdfPageUrl(fileId, page)}/marks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ parts }),
+    signal,
+  })
+  if (!res.ok) {
+    const e = await safeJson(res)
+    throw new Error(typeof e?.detail === 'string' ? e.detail : 'The page could not be opened. Try again in a moment.')
+  }
+  return res.json()
+}
+
 export async function apiReload() {
   const res = await fetch(`${BASE}/reload`, { method: 'POST' })
   if (!res.ok) throw new Error('Reload failed')

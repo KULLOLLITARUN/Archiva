@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from typing import List, Optional
 
 
@@ -44,6 +44,19 @@ class SourceRef(BaseModel):
     page: int
     text: str
     score: float
+    # Which document, so its page can be opened. None for turns saved before
+    # this was recorded: a name alone could be another version of the file.
+    file_id: Optional[str] = None
+
+
+class PassagePart(BaseModel):
+    text: str = Field(max_length=5000)
+    mark: bool = False
+
+
+class PageMarksRequest(BaseModel):
+    """A cited passage in pieces, with the words to find on the page marked."""
+    parts: List[PassagePart] = Field(default=[], max_length=1000)
 
 
 class ChatResponse(BaseModel):

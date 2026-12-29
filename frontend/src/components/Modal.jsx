@@ -14,7 +14,7 @@ import { useSwipeDown } from '../useSwipeDown.js'
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select, textarea, summary, [tabindex]:not([tabindex="-1"])'
 
-export default function Modal({ title, sub, wide = false, onClose, children, className = '' }) {
+export default function Modal({ title, sub, actions, wide = false, onClose, children, className = '' }) {
   const ref = useRef(null)
   const scrimRef = useRef(null)
   const titleId = useId()
@@ -58,6 +58,7 @@ export default function Modal({ title, sub, wide = false, onClose, children, cla
             <h2 id={titleId}>{title}</h2>
             {sub && <p>{sub}</p>}
           </div>
+          {actions}
           <button type="button" className="round" onClick={onClose} aria-label={`Close ${title}`}>
             <X size={19} strokeWidth={1.8} className="ico" aria-hidden="true" />
           </button>

@@ -25,6 +25,7 @@ from typing import Callable, Dict, List, Optional
 
 from config import OCR_MAX_PAGES, OCR_MIN_LINE_CONFIDENCE, OCR_RENDER_SCALE
 from ingestion.parser import clean_text
+from ingestion.pdf_page import PDFIUM_LOCK
 
 
 class OcrCancelled(Exception):
@@ -141,19 +142,21 @@ def ocr_pdf(
     import pypdfium2 as pdfium
 
     engine = _get_engine()
-    pdf = pdfium.PdfDocument(io.BytesIO(content))
-    stats = OcrStats(pages_total=len(pdf))
+    with PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(io.BytesIO(content))
+        stats = OcrStats(pages_total=len(pdf))
     to_process = min(stats.pages_total, max_pages)
     stats.truncated = stats.pages_total > to_process
 
     pages: List[Dict] = []
     try:
         for index in range(to_process):
-            page = pdf[index]
-            try:
-                image = page.render(scale=OCR_RENDER_SCALE).to_pil().convert("RGB")
-            finally:
-                page.close()
+            with PDFIUM_LOCK:      # not while reading the picture, which takes seconds
+                page = pdf[index]
+                try:
+                    image = page.render(scale=OCR_RENDER_SCALE).to_pil().convert("RGB")
+                finally:
+                    page.close()
 
             detections, _ = engine(np.array(image))
             text, dropped = assemble_lines(detections)
@@ -168,6 +171,7 @@ def ocr_pdf(
             if progress is not None:
                 progress(stats.pages_processed, to_process)
     finally:
-        pdf.close()
+        with PDFIUM_LOCK:
+            pdf.close()
 
     return pages, stats
