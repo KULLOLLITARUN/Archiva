@@ -1,7 +1,7 @@
 """Tests for agents/router.py — deterministic fast/strong model routing
-(no LLM, no Qwen; RULE 21)."""
+(no LLM, no Qwen; RULE 21). Scores are the reranker's."""
 
-from config import GROQ_FAST, GROQ_STRONG
+from config import GROQ_FAST, GROQ_STRONG, ROUTER_FAST_MIN_SCORE
 from agents.router import route
 
 
@@ -15,7 +15,7 @@ def test_long_query_routes_to_strong_regardless_of_score():
 
 
 def test_low_score_routes_to_strong():
-    assert route("what is the notice period", top_score=1.0) == GROQ_STRONG
+    assert route("what is the notice period", top_score=ROUTER_FAST_MIN_SCORE - 0.1) == GROQ_STRONG
 
 
 def test_high_score_short_simple_query_routes_to_fast():
@@ -23,5 +23,4 @@ def test_high_score_short_simple_query_routes_to_fast():
 
 
 def test_score_exactly_at_threshold_routes_to_fast():
-    # route() uses `< 3.0` for strong, so exactly 3.0 should be fast
-    assert route("what is the notice period", top_score=3.0) == GROQ_FAST
+    assert route("what is the notice period", top_score=ROUTER_FAST_MIN_SCORE) == GROQ_FAST

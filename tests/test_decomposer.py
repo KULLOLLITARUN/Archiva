@@ -3,6 +3,8 @@ behind multi-hop query decomposition."""
 
 import json
 
+import pytest
+
 import agents.decomposer as decomposer
 from agents.decomposer import (
     anchor_to_prior_answer,
@@ -127,26 +129,40 @@ def test_decompose_query_falls_back_to_original_on_llm_error(monkeypatch):
 
 # ── anchor_to_prior_answer (sequential/dependent decomposition) ────────────────
 
-def test_anchor_appends_prior_answer_when_reference_word_present():
-    result = anchor_to_prior_answer(
-        "What is their vacation policy?",
-        "The roadmap team is led by Priya Shah.",
-    )
-    assert result == (
+ASKED = {1: "Who leads the roadmap team?"}
+FOUND = {1: "The roadmap team is led by Priya Shah. [Source: roadmap.txt, page 1]"}
+
+
+def test_anchor_appends_prior_question_and_answer_when_reference_word_present():
+    assert anchor_to_prior_answer("What is their vacation policy?", ASKED, FOUND) == (
         "What is their vacation policy? "
-        "(referring to: The roadmap team is led by Priya Shah.)"
+        "(referring to: Who leads the roadmap team? The roadmap team is led by Priya Shah.)"
+    )
+
+
+def test_anchor_to_a_step_without_an_answer_keeps_the_name_in_its_question():
+    fee = "What is the late fee for Northwind Systems?"
+    assert anchor_to_prior_answer("Who is its account manager?", {1: fee}, {}) == (
+        f"Who is its account manager? (referring to: {fee})"
+    )
+
+
+def test_anchor_for_that_noun_uses_the_step_with_the_noun_not_the_latest():
+    questions = {1: "What is the penalty on the Contoso contract?", 2: "What is the vacation policy?"}
+    assert anchor_to_prior_answer("When does that contract renew?", questions, {2: "20 days."}) == (
+        "When does that contract renew? (referring to: What is the penalty on the Contoso contract?)"
     )
 
 
 def test_anchor_is_a_noop_without_a_reference_word():
     # No pronoun at all - genuinely independent sub-question, must not be
     # anchored just because a prior answer happens to exist.
-    result = anchor_to_prior_answer("What is planned for Q3 2026?", "Some prior answer.")
+    result = anchor_to_prior_answer("What is planned for Q3 2026?", ASKED, FOUND)
     assert result == "What is planned for Q3 2026?"
 
 
-def test_anchor_is_a_noop_on_the_first_subquestion_with_no_prior_answer():
-    result = anchor_to_prior_answer("What is their vacation policy?", "")
+def test_anchor_is_a_noop_on_the_first_subquestion():
+    result = anchor_to_prior_answer("What is their vacation policy?", {}, {})
     assert result == "What is their vacation policy?"
 
 
@@ -154,25 +170,21 @@ def test_anchor_does_not_false_trigger_on_this_or_that():
     # "that"/"this"/"these" are deliberately excluded - too common as
     # relative-clause/demonstrative words to be a reliable back-reference
     # signal ("the team THAT manages the roadmap").
-    result = anchor_to_prior_answer(
-        "What is the policy for the team that manages the roadmap?",
-        "Some prior answer.",
-    )
-    assert result == "What is the policy for the team that manages the roadmap?"
+    for query in ("What is the policy for the team that manages the roadmap?", "Who replaces a laptop that is lost?"):
+        assert anchor_to_prior_answer(query, {1: "What is the vacation policy?"}, {1: "20 days."}) == query
 
 
 def test_anchor_matches_whole_words_only():
     # "it" must not match inside "wait" / "quite" / etc.
-    result = anchor_to_prior_answer("Please wait quietly at the site.", "Some prior answer.")
+    result = anchor_to_prior_answer("Please wait quietly at the site.", ASKED, FOUND)
     assert result == "Please wait quietly at the site."
 
 
 def test_anchor_catches_they_them_its_variants():
-    prior = "Priya Shah leads the team."
-    assert "(referring to:" in anchor_to_prior_answer("Where do they work?", prior)
-    assert "(referring to:" in anchor_to_prior_answer("How can I contact them?", prior)
-    assert "(referring to:" in anchor_to_prior_answer("What is its main goal?", prior)
-    assert "(referring to:" in anchor_to_prior_answer("What is their budget?", prior)
+    assert "(referring to:" in anchor_to_prior_answer("Where do they work?", ASKED, FOUND)
+    assert "(referring to:" in anchor_to_prior_answer("How can I contact them?", ASKED, FOUND)
+    assert "(referring to:" in anchor_to_prior_answer("What is its main goal?", ASKED, FOUND)
+    assert "(referring to:" in anchor_to_prior_answer("What is their budget?", ASKED, FOUND)
 
 
 # ── Dependent chains ({N} placeholders) ────────────────────────────────────────
@@ -266,8 +278,37 @@ def test_most_recent_matching_step_wins():
 
 
 def test_relative_clause_that_is_left_alone():
-    plan = ["What is the vacation policy?", "Who is on the team that manages the roadmap?"]
-    assert promote_back_references(plan) == plan
+    for later in ("Who is on the team that manages the roadmap?", "Who replaces a laptop that is lost?"):
+        plan = ["What is the vacation policy?", later]
+        assert promote_back_references(plan) == plan
+
+
+@pytest.mark.parametrize("first, later", [
+    # The first three are what the live model returned. Linked to step 1's answer,
+    # they were skipped as "not found" whenever step 1 had none.
+    ("What is the penalty for cancelling the Contoso Ltd contract early?", "When does that contract renew?"),
+    ("What is the travel budget for the on-call team?", "How quickly must that team acknowledge a page?"),
+    ("Is there a signing bonus for new employees?", "How much paid parental leave do those employees get?"),
+    ("What is the late fee for the Northwind contract?", "Does it renew in March 2027?"),
+    ("When does the Contoso contract renew?", "Is that contract renewed automatically?"),
+])
+def test_something_a_step_only_mentions_is_not_linked_to_its_answer(first, later):
+    assert promote_back_references([first, later]) == [first, later]
+
+
+@pytest.mark.parametrize("first, later, linked", [
+    ("Who is the vendor for Atlas?", "When does that vendor's contract renew?", "When does {1}'s contract renew?"),
+    ("What is the late fee for Acme?", "Is that fee negotiable?", "Is {1} negotiable?"),
+    ("When does the contract renew?", "Is that before the audit?", "Is {1} before the audit?"),
+])
+def test_what_a_step_asks_for_is_still_linked_to_its_answer(first, later, linked):
+    assert promote_back_references([first, later]) == [first, linked]
+
+
+def test_a_noun_from_a_dependent_step_depends_on_that_step():
+    # "that contract" is the contract of an unknown vendor until step 1 is answered.
+    plan = ["Which vendor supplies Atlas?", "When does that vendor's contract renew?", "Who signed that contract?"]
+    assert promote_back_references(plan)[1:] == ["When does {1}'s contract renew?", "Who signed {2}?"]
 
 
 def test_steps_with_placeholders_and_the_first_step_are_untouched():

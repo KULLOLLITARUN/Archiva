@@ -10,7 +10,7 @@ failures before ever returning an answer.
 > service. See [Known Limitations](#known-limitations-deliberate-not-oversights)
 > before deploying it anywhere other endpoints can reach.
 
-CI: the full test suite (523 tests) runs on every push/PR via
+CI: the full test suite (744 tests) runs on every push/PR via
 `.github/workflows/tests.yml`, including a real Postgres service — no
 Groq API key required, every LLM call in the suite is mocked.
 
@@ -31,7 +31,7 @@ Multi-Hop Decomposition ── query splits into N sub-questions ──→ run e
    │                                                              through the rest
    │ single question                                             of this pipeline
    ▼                                                              independently,
-Semantic Cache lookup ── hit (cosine ≥ 0.97) ──→ Return cached result  [NO LLM]
+Semantic Cache lookup ── hit (cosine ≥ 0.97, same key words) ──→ Return cached result  [NO LLM]
    │ miss                                                          then merge
    ▼
 Hybrid Retrieval: BM25 + Dense (sentence-transformers) → RRF fusion
@@ -47,11 +47,12 @@ Context Optimizer: injection screening → MMR diversification →
                     compression → parent-section expansion → citations
    │
    ▼
-Router ── complex/long query ──→ strong model
-       └── simple             ──→ fast model
+Router ── complex/long query or weak match ──→ strong model
+       └── good match (reranker score)      ──→ fast model
    │
    ▼
-LLM Call (Groq, multi-key rotation + retry/backoff)
+LLM Call (Groq, multi-key rotation + retry/backoff; the other model
+          answers when the chosen one is out of requests)
    │
    ▼
 Reflection (deterministic: overlap ratio, number-grounding, contradiction
@@ -221,6 +222,8 @@ rag_agentic/
 │   ├── parser.py               .txt/.pdf/.docx/.md/.csv/.html
 │   ├── ocr.py                   OCR of scanned PDFs (RapidOCR)
 │   ├── ocr_jobs.py               background OCR jobs: lifecycle, leases, recovery
+│   ├── docling_jobs.py           optional second, detailed reading of PDFs, in the background
+│   ├── docling_reader.py         the program that does it, run with Docling's own Python
 │   ├── chunker.py               parent-child chunking, log-aware chunking
 │   └── reingest.py               persisted-file reprocessing (REINGEST action)
 │
@@ -241,10 +244,13 @@ rag_agentic/
 │
 ├── eval/                   ← Offline quality regression harnesses
 │   ├── run_eval.py             retrieval quality (no API key)
+│   ├── run_public_eval.py      does the right section reach the AI? 68 questions
+│   │                           on long public documents (no API key)
 │   ├── run_answer_eval.py      end-to-end answer quality (live Groq calls)
 │   ├── golden_queries.json, answer_baseline.json, fixtures/
+│   ├── public_cases.json, public_baseline.json, public_docs/
 │
-├── tests/                  ← 523 tests, unit + HTTP integration + Postgres
+├── tests/                  ← 744 tests, unit + HTTP integration + Postgres
 ├── .github/workflows/       ← CI (runs a Postgres service too)
 │
 └── frontend/                ← React + Vite UI
@@ -260,9 +266,9 @@ rag_agentic/
 | POST   | `/chat/stream` | Same, streamed via SSE |
 | POST   | `/upload` | Upload a document (`.txt/.pdf/.docx/.md/.csv/.html`) |
 | DELETE | `/files/{file_id}` | Remove a file and its chunks |
-| GET    | `/docs-loaded` | List loaded files + chunk counts (`ocr: true` for scans) |
+| GET    | `/docs-loaded` | List loaded files + chunk counts + opening text (`ocr: true` for scans; `reread` for a [detailed reading](#detailed-reading-of-pdfs-docling)) |
 | POST   | `/reload` | Re-index everything in `test_docs/` |
-| GET    | `/suggestions` | LLM-generated topic cards from loaded documents |
+| GET    | `/suggestions` | LLM-generated questions from loaded documents, with the file each is about |
 | GET    | `/stats` | Pipeline stats (model usage, latency, failure types) |
 | GET    | `/health` | System status + configured models |
 | GET    | `/conversations` | Recent conversations, newest first (each keeps its last 10 turns) |
@@ -323,11 +329,14 @@ explanations. The most commonly tuned:
 | `FINAL_K` | 5 | Chunks sent to the LLM after reranking |
 | `MAX_REFLECTION_ATTEMPTS` | 3 | Max retrieve→generate→reflect cycles per query |
 | `MIN_REFLECTION_CONFIDENCE` | 0.4 | Confidence floor to accept an answer without retry |
-| `SEMANTIC_CACHE_THRESHOLD` | 0.97 | Cosine similarity for a query cache hit |
+| `SEMANTIC_CACHE_THRESHOLD` | 0.97 | Minimum cosine similarity for a query cache hit. The key words must also match, in order: similarity alone can't tell "invoice 1042" from "invoice 1043" |
 | `MAX_TOTAL_CHUNKS` | 5000 | Hard cap on total stored chunks (see Known Limitations) |
 | `OCR_ENABLED` | true | Turn background OCR of scanned PDFs on/off |
 | `OCR_MAX_PAGES` | 50 | Pages OCR'd per file (beyond this, the rest is skipped) |
 | `OCR_MIN_LINE_CONFIDENCE` | 0.6 | OCR lines below this confidence are dropped, not indexed |
+| `DOCLING_DIR` | empty (off) | Folder made by `setup_docling.py`; turns on the detailed reading of PDFs |
+| `DOCLING_MAX_PAGES` | 200 | Pages read in detail per file; later pages keep the quick reading |
+| `DOCLING_STALL_SECONDS` | 300 | Docling is stopped if no page finishes for this long |
 | `STORE_SYNC_INTERVAL_S` | 2 | How often each worker checks Postgres for document changes made by other workers |
 | `RATE_LIMIT_STORAGE_URI` | `memory://` | Rate-limit counter backend; use `redis://…` for one limit shared by all workers |
 
@@ -337,9 +346,15 @@ explanations. The most commonly tuned:
 
 ```bash
 pip install -r requirements.txt   # includes pytest
-pytest -v                          # 523 tests, no API key needed
+pytest -v                          # 744 tests, no API key needed
 python eval/run_eval.py            # retrieval-quality report (BM25 + hybrid/dense)
+python eval/run_public_eval.py     # harder: 68 questions on long public documents
 ```
+
+Run `run_public_eval.py` before and after any change to search, chunking or
+models. It uses the app's own retrieval code without calling the AI, takes about
+a minute and a half, and lists which questions were gained or lost compared with
+`eval/public_baseline.json`.
 
 ### Answer-quality eval (live)
 
@@ -350,6 +365,8 @@ PYTHONIOENCODING=utf-8 python eval/run_answer_eval.py
 Runs every case in the answer suite through the full pipeline against the
 real Groq API and compares the result with `eval/answer_baseline.json`
 (pass rate, tokens and latency per case, newly failing / passing cases).
+Add `--store public --cases eval/public_cases.json` to grade answers to the
+harder questions; that is 73 cases, most of a day's free Groq requests.
 It needs `GROQ_API_KEY`, so CI doesn't run it. It takes 10-15 minutes on
 Groq's free tier (8000 tokens/min); short rate-limit waits are absorbed by
 the worker's retry. `--only` / `--case` run a subset, and
@@ -363,7 +380,7 @@ Postgres integration tests (`tests/test_postgres.py`). None of it needs a
 live Groq call — the suite mocks every LLM boundary.
 
 The Postgres-dependent tests (`test_postgres.py`, `test_api_integration.py`,
-`test_api_ocr.py`, `test_coordination_db.py`) skip automatically — not fail —
+`test_api_ocr.py`, `test_api_docling.py`, `test_coordination_db.py`) skip automatically — not fail —
 when `DATABASE_URL` isn't reachable, so the rest of the suite still runs fine
 without a database up. CI runs a real Postgres service, so nothing is
 permanently skipped there.
@@ -413,6 +430,28 @@ reason instead of disappearing.
 
 ---
 
+## Detailed Reading of PDFs (Docling)
+
+Optional, and off by default. The quick parser makes a PDF searchable within
+moments but misses some tables and breaks the rows of others. With
+[Docling](https://github.com/docling-project/docling) set up, each uploaded PDF
+is then read a second time in the background, and its passages are replaced
+when that is done. It can be asked about the whole time.
+
+```bash
+python setup_docling.py D:/archiva-docling   # any folder outside the project, about 2.5 GB
+# then add the line it prints to .env and restart the backend:
+# DOCLING_DIR=D:/archiva-docling
+```
+
+- **Its own environment:** Docling needs a newer `httpx` than the pinned `groq` client can work with, so it runs as a separate program with its own Python. It is not given the API keys or the database password, and it is told to use the models on disk rather than the network.
+- **Nothing gets lost:** a page where Docling has less than 90% of the quick reading's characters keeps both readings, and so do the tables of a page where Docling found fewer. If Docling fails, the quick reading stays, and the library says so.
+- **Cost:** about 5 seconds a page on a laptop without a graphics card: a 62-page guide took 5 minutes, most of it on pages of large tables. It uses up to 2.4 GB of memory meanwhile, runs at low priority, and does one file at a time.
+- **Durable:** like OCR, a job is owned through a lease in Postgres and starts again after a restart. Deleting the document stops it.
+- **Which files:** PDFs uploaded while it is on. Scans go through OCR instead, and Word files came out the same either way. To have an older PDF read in detail, remove it and upload it again.
+
+---
+
 ## Multi-Hop Questions
 
 `agents/decomposer.py` splits a question into sub-questions. When a later
@@ -428,8 +467,12 @@ mechanical fallback if it fails), then goes through the normal
 retrieve→generate→reflect loop. If a step can't be answered, every step that
 depends on it is **skipped with an explicit reason** rather than retrieving
 for a question that still has an unresolved reference. Independent
-sub-questions are unaffected, and the older single-pronoun anchoring
-("…and what's **their** policy") still applies when there is no placeholder.
+sub-questions are unaffected.
+
+A later step can also point at something an earlier step only **names** ("What
+is the late fee for Northwind, and who is **its** account manager?"). That step
+doesn't depend on the earlier answer: it runs linked to the earlier question,
+plus its answer if there is one.
 
 ---
 
@@ -477,7 +520,7 @@ other large single-blob content (see `MAX_INGEST_CHARS` in config.py).
 
 ## Tabular Data
 
-Tables in PDF (via `pdfplumber`), DOCX, and CSV are extracted as
+Tables in PDF (via `pdfplumber`, or better with [Docling](#detailed-reading-of-pdfs-docling)), DOCX, and CSV are extracted as
 structured `column=value` rows — not flattened into prose — and kept as
 one retrievable unit (up to `PARENT_CHUNK_SIZE`) instead of being
 fragmented across scattered chunks, so a retrieved table brings its
@@ -515,6 +558,7 @@ of rows the model can't reason over directly.
 - [x] Postgres persistence (documents, chunks + embeddings, feedback logs) — replaces SQLite + pickle
 - [ ] ANN index (pgvector or otherwise) once chunk-count scale actually needs it
 - [x] OCR for scanned PDFs, as a background job (RapidOCR; restart- and crash-safe)
+- [x] Detailed second reading of PDFs with Docling, as an optional background job
 - [ ] Optional auth layer for non-local deployments
 - [x] Sequential multi-hop reasoning — dependent steps resolved from real earlier answers, failed prerequisites skip their dependents
 - [x] Multi-process operation — version-synced in-memory stores, Postgres-backed chat sessions, leased OCR jobs

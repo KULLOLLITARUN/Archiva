@@ -1,7 +1,7 @@
 /**
- * useSwipeDown — drag a phone bottom sheet down by its header to dismiss
- * it (the Evidence sheet and the dialogs). Only active under NARROW, where
- * those panels are sheets; buttons in the header stay plain buttons.
+ * useSwipeDown — drag a dialog down by its header to dismiss it. Only active
+ * under NARROW, where dialogs are bottom sheets; buttons in the header stay
+ * plain buttons.
  */
 
 import { useRef } from 'react'

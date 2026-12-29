@@ -159,7 +159,7 @@ def db_upsert_document(
 def db_replace_document(
     doc_id: str, filename: str, file_type: str, content_hash: Optional[str],
     chunks: List[dict], status: str = "ready", status_message: Optional[str] = None,
-    ocr: bool = False,
+    ocr: bool = False, reread: Optional[str] = None,
 ) -> int:
     """
     Make the stored copy of a document exactly (row + chunks) what the
@@ -177,8 +177,8 @@ def db_replace_document(
             # ocr only ever turns on: a later refresh of the same document
             # (reingest) doesn't know how it was first read.
             """INSERT INTO documents (id, filename, file_type, chunk_count, content_hash,
-                                      status, status_message, ocr)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                                      status, status_message, ocr, reread)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (id) DO UPDATE SET
                    filename       = EXCLUDED.filename,
                    file_type      = EXCLUDED.file_type,
@@ -187,11 +187,12 @@ def db_replace_document(
                    status         = EXCLUDED.status,
                    status_message = EXCLUDED.status_message,
                    ocr            = documents.ocr OR EXCLUDED.ocr,
+                   reread         = EXCLUDED.reread,
                    ocr_worker     = NULL,
                    ocr_heartbeat  = NULL,
                    is_deleted     = false,
                    deleted_at     = NULL""",
-            (doc_id, filename, file_type, len(chunks), content_hash, status, status_message, ocr),
+            (doc_id, filename, file_type, len(chunks), content_hash, status, status_message, ocr, reread),
         )
         db.execute("DELETE FROM chunks WHERE file_id = %s", (doc_id,))
         _insert_chunks(db, doc_id, chunks)
@@ -250,11 +251,53 @@ def db_touch_ocr_job(doc_id: str, worker_id: str) -> bool:
         return row is not None
 
 
+# ── Second reading by Docling ─────────────────────────────────────────────────
+# The same lease, for a document that is already searchable ('ready') and is
+# waiting to be read again. See ingestion/docling_jobs.py.
+
+def db_claim_reread_job(doc_id: str, worker_id: str, lease_s: float) -> bool:
+    """Atomically take (or re-take) the lease on a document waiting for Docling."""
+    with get_db() as db:
+        row = db.execute(
+            """UPDATE documents SET ocr_worker = %s, ocr_heartbeat = now()
+               WHERE id = %s AND status = 'ready' AND reread = 'waiting' AND is_deleted = false
+                 AND (ocr_worker IS NULL OR ocr_worker = %s OR ocr_heartbeat IS NULL
+                      OR ocr_heartbeat < now() - make_interval(secs => %s))
+               RETURNING id""",
+            (worker_id, doc_id, worker_id, lease_s),
+        ).fetchone()
+        return row is not None
+
+
+def db_touch_reread_job(doc_id: str, worker_id: str) -> bool:
+    """Renew our lease. False: the document is gone or somebody else's, so stop."""
+    with get_db() as db:
+        row = db.execute(
+            """UPDATE documents SET ocr_heartbeat = now()
+               WHERE id = %s AND ocr_worker = %s AND status = 'ready' AND reread = 'waiting'
+                 AND is_deleted = false
+               RETURNING id""",
+            (doc_id, worker_id),
+        ).fetchone()
+        return row is not None
+
+
+def db_set_reread_state(doc_id: str, state: Optional[str]) -> int:
+    """Change only the reread state, releasing the lease. Returns the new store_version."""
+    with get_db() as db:
+        db.execute(
+            """UPDATE documents SET reread = %s, ocr_worker = NULL, ocr_heartbeat = NULL
+               WHERE id = %s AND is_deleted = false""",
+            (state, doc_id),
+        )
+        return _bump_version(db)
+
+
 def db_list_all_documents() -> List[dict]:
     with get_db() as db:
         return db.execute(
             """SELECT id, filename, file_type, chunk_count, content_hash,
-                      upload_time, is_deleted, status, status_message, ocr
+                      upload_time, is_deleted, status, status_message, ocr, reread
                FROM documents ORDER BY upload_time DESC"""
         ).fetchall()
 

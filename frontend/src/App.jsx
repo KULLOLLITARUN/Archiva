@@ -3,11 +3,10 @@
  * Fully open — no auth, no login, no user state.
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import Sidebar         from './components/Sidebar.jsx'
 import TopBar          from './components/TopBar.jsx'
-import EvidencePanel   from './components/EvidencePanel.jsx'
-import Evidence        from './components/Evidence.jsx'
+import Source          from './components/Source.jsx'
 import { ToastStack, useToasts } from './components/Toasts.jsx'
 import ChatWindow      from './components/ChatWindow.jsx'
 import InputBar        from './components/InputBar.jsx'
@@ -19,8 +18,10 @@ import {
   streamChat, apiGetFiles, apiGetSuggestions, waitForBackend, apiExportConversation, apiGetConversation,
 } from './api.js'
 import { turnsToMessages } from './history.js'
+import { isBeingReadAgain } from './docs.js'
+import { plural } from './text.js'
 import { useTheme } from './theme.js'
-import { useMedia, WIDE, NARROW } from './useMedia.js'
+import { useMedia, NARROW } from './useMedia.js'
 import './styles.css'
 import './auth-admin.css'
 
@@ -34,23 +35,27 @@ export default function App() {
   const [sessionId,    setSessionId]   = useState(() => crypto.randomUUID())
   const [messages,     setMessages]    = useState([])
   const [isLoading,    setIsLoading]   = useState(false)
-  const [streamStatus, setStreamStatus]= useState('')
   const [showPlaybook, setShowPlaybook]= useState(false)
   const [showAdmin,    setShowAdmin]   = useState(false)
   const [showHistory,  setShowHistory] = useState(false)
   const [docsInfo,     setDocsInfo]    = useState({ files: [], total_files: 0, total_chunks: 0 })
+  // False until /docs-loaded first answers, so Home doesn't call a library
+  // empty before it knows.
+  const [docsLoaded,   setDocsLoaded]  = useState(false)
   const [dynTopics,    setDynTopics]   = useState([])
   // False until /suggestions first answers, so Home can say "finding
-  // topics" instead of implying the documents have none.
+  // questions" instead of implying the documents have none.
   const [topicsLoaded, setTopicsLoaded]= useState(false)
   const [backendReady, setBackendReady]= useState(false)
-  const [backendStatus,setBackendStatus]=useState('Connecting to backend…')
-  // The answer whose evidence is shown. Each new answer takes over when it
-  // finishes, so the panel always matches the latest reply until the user
+  const [backendStatus,setBackendStatus]=useState('Connecting…')
+  // The answer whose source is shown. Each new answer takes over when it
+  // finishes, so the source always matches the latest reply until the user
   // picks an earlier one.
   const [selectedId,   setSelectedId]  = useState(null)
-
-
+  // The passage a citation or the page buttons asked for, on that answer.
+  const [passage,      setPassage]     = useState(null)
+  // The document chosen on the home page, by file_id.
+  const [homeDocId,    setHomeDocId]   = useState(null)
 
   const cancelStreamRef = useRef(null)
   const [toasts, toast] = useToasts()
@@ -59,13 +64,13 @@ export default function App() {
 
   const refreshDocs = useCallback(() => {
     return apiGetFiles()
-      .then(setDocsInfo)
-      .catch(() => setDocsInfo({ files: [], total_files: 0, total_chunks: 0 }))
+      .then(info => { setDocsInfo(info); setDocsLoaded(true) })
+      .catch(() => {})   // keep what we know: one failed request doesn't empty the library
   }, [])
 
   // A failed request (usually 429 - /suggestions allows 10 a minute) keeps
-  // the cards already shown and tries again; it used to clear them, so one
-  // rate-limited load hid the starter cards until the page was reloaded.
+  // the questions already shown and tries again; it used to clear them, so one
+  // rate-limited load hid them until the page was reloaded.
   const suggestRetry = useRef({ timer: null, left: 0 })
   const refreshSuggestions = useCallback((retries = SUGGEST_RETRIES) => {
     clearTimeout(suggestRetry.current.timer)
@@ -73,7 +78,7 @@ export default function App() {
     apiGetSuggestions()
       // Always sync from the response, even when generated is false (e.g.
       // the store is now empty after a delete) — gating this on `generated`
-      // meant deleting all documents left the old topic pills stuck on
+      // meant deleting all documents left the old questions stuck on
       // screen forever, since there was never a fresh `true` response to
       // replace them with.
       .then(data => { setDynTopics(data.topics || []); setTopicsLoaded(true) })
@@ -94,22 +99,23 @@ export default function App() {
         refreshDocs()
         refreshSuggestions()
       } else {
-        setBackendStatus('Backend unavailable — reload to retry.')
+        setBackendStatus('Can’t reach the server. Reload to try again.')
       }
     })
   }, [refreshDocs, refreshSuggestions])
   useEffect(() => () => cancelStreamRef.current?.(), [])
 
-  // Scanned PDFs are OCR'd in the background: poll while any document is
-  // still processing, and refresh suggestions once the last one finishes
-  // (it only becomes searchable at that point).
+  // Scanned PDFs are OCR'd in the background and others may be read again in
+  // detail: poll while either is going on. Suggestions are refreshed only when
+  // the last scan finishes, as it only becomes searchable at that point.
   const hasProcessing = (docsInfo.files || []).some(f => f.status === 'processing')
+  const hasWork = hasProcessing || (docsInfo.files || []).some(isBeingReadAgain)
   const wasProcessingRef = useRef(false)
   useEffect(() => {
-    if (!hasProcessing) return undefined
+    if (!hasWork) return undefined
     const id = setInterval(refreshDocs, 3000)
     return () => clearInterval(id)
-  }, [hasProcessing, refreshDocs])
+  }, [hasWork, refreshDocs])
   useEffect(() => {
     if (wasProcessingRef.current && !hasProcessing) refreshSuggestions()
     wasProcessingRef.current = hasProcessing
@@ -136,13 +142,13 @@ export default function App() {
       retrieval_latency_ms: 0, reranker_scores: [], tokens_used: 0,
     }])
     setIsLoading(true)
-    setStreamStatus('Searching your documents…')
+    setSelectedId(null)   // the source column waits for the new answer
+    setHomeDocId(null)
 
     streamChat({
       message: text,
       session_id: sessionId,
       onToken(token) {
-        setStreamStatus('')
         setMessages(prev =>
           prev.map(m => m.id === botMsgId ? { ...m, content: m.content + token } : m)
         )
@@ -170,18 +176,17 @@ export default function App() {
         )
         setSelectedId(botMsgId)
         setIsLoading(false)
-        setStreamStatus('')
         cancelStreamRef.current = null
       },
-      onError(err) {
+      onError() {
         setMessages(prev =>
           prev.map(m => m.id === botMsgId
             ? { ...m, content: 'Something went wrong. Please try again.', streaming: false, isError: true }
             : m
           )
         )
+        setSelectedId(botMsgId)
         setIsLoading(false)
-        setStreamStatus('')
         cancelStreamRef.current = null
       },
     })
@@ -192,8 +197,8 @@ export default function App() {
     cancelStreamRef.current = null
     setMessages([])
     setSelectedId(null)
+    setHomeDocId(null)
     setIsLoading(false)
-    setStreamStatus('')
     setSessionId(crypto.randomUUID())
   }, [])
 
@@ -205,50 +210,34 @@ export default function App() {
     cancelStreamRef.current = null
     const restored = turnsToMessages(turns)
     setMessages(restored)
+    setPassage(null)   // restored answers reuse ids, so an old page could reappear
     setSessionId(id)
     setSelectedId(restored.filter(m => m.role === 'bot').at(-1)?.id ?? null)
     setIsLoading(false)
-    setStreamStatus('')
   }, [])
 
 
-  // ── Layout: library menu (phones) and evidence column/drawer/sheet ───────
+  // ── Layout: library menu (phones), source column (wider screens) ─────────
 
-  const wide   = useMedia(WIDE)
   const narrow = useMedia(NARROW)
-  const [theme, setTheme]      = useTheme()
+  const [theme, setTheme]       = useTheme()
   const [sideOpen, setSideOpen] = useState(false)
-  const [evOpen,   setEvOpen]   = useState(false)
+  const [sourceOpen, setSourceOpen] = useState(true)
   const hasMessages = messages.length > 0
-
-  // Desktop has room, so the evidence column opens with the first message;
-  // on smaller screens it waits to be asked for, because there it covers
-  // the conversation.
-  useEffect(() => {
-    if (!hasMessages) setEvOpen(false)
-    else if (wide) setEvOpen(true)
-  }, [hasMessages]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Crossing a breakpoint changes what "open" means (column vs drawer), so
-  // reset instead of carrying a column straight into a covering drawer.
-  useEffect(() => { setEvOpen(wide && hasMessages) }, [wide]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!narrow) setSideOpen(false) }, [narrow])
-
-  const closeOverlays = useCallback(() => {
-    setSideOpen(false)
-    if (!wide) setEvOpen(false)
-  }, [wide])
 
   const startNewChat = useCallback(() => {
     handleClearChat()
     setSideOpen(false)
-  }, [handleClearChat])
+    // Ready to type. Not on phones, where the keyboard would cover the page.
+    if (!narrow) requestAnimationFrame(() => document.getElementById('ask-home')?.focus())
+  }, [handleClearChat, narrow])
 
-  // Escape closes whichever overlay is open; "N" starts a new conversation
-  // when the user isn't typing somewhere.
+  // Escape closes the library menu; "N" starts a new conversation when the
+  // user isn't typing somewhere.
   useEffect(() => {
     const onKey = e => {
-      if (e.key === 'Escape') { closeOverlays(); return }
+      if (e.key === 'Escape') { setSideOpen(false); return }
       const typing = e.target.closest?.('input, textarea, select, [contenteditable="true"]')
       if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault()
@@ -257,7 +246,7 @@ export default function App() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [closeOverlays, startNewChat])
+  }, [startNewChat])
 
   // Resolves once the library list is fresh, so a row being removed stays
   // dimmed until it's actually gone rather than flickering back.
@@ -270,54 +259,67 @@ export default function App() {
   const openStats = () => { setShowAdmin(true); setShowPlaybook(false); setShowHistory(false); setSideOpen(false) }
   const openHist  = () => { setShowHistory(true); setShowPlaybook(false); setShowAdmin(false); setSideOpen(false) }
 
-  // Clicking an answer always reveals its evidence, on every screen size.
-  const selectAnswer = useCallback((id) => {
-    setSelectedId(id)
-    setEvOpen(true)
-    setSideOpen(false)
-  }, [])
-  // A citation click selects its answer and points the panel at the passage.
-  const [focus, setFocus] = useState(null)
-  const citeAnswer = useCallback((id, ns) => {
-    selectAnswer(id)
-    setFocus({ id, ns, t: Date.now() })
-  }, [selectAnswer])
-
-  // "Add your first document" on Home: the library's file picker, after
-  // opening the library on phones where it's a menu.
-  const uploadRef = useRef(null)
-  const addDocs = useCallback(() => {
-    if (narrow) setSideOpen(true)
-    uploadRef.current?.()
-  }, [narrow])
-
   const selectedMsg = messages.find(m => m.id === selectedId && !m.streaming) || null
-  const answerNo = selectedMsg ? messages.filter(m => m.role === 'bot').indexOf(selectedMsg) + 1 : 0
+  const waiting = !selectedMsg && Boolean(messages.at(-1)?.streaming)
 
-  const inputDisabled = isLoading || messages.some(m => m.streaming) || !backendReady
+  // Asking for a source always reveals it, on every screen size.
+  const citeAnswer = useCallback((id, [n] = [1]) => {
+    setSelectedId(id)
+    setSourceOpen(true)
+    setPassage({ id, n, jump: Date.now() })
+  }, [])
+
+  // { file name: [passage numbers] } for the answer on screen.
+  const cited = useMemo(() => {
+    const by = {}
+    selectedMsg?.sources?.forEach((s, i) => { (by[s.filename] ??= []).push(i + 1) })
+    return by
+  }, [selectedMsg])
+
+  // A document in the library: on Home it comes to the front with its own
+  // questions; in a conversation its cited passage is shown, if it has one.
+  const pickDoc = f => {
+    setSideOpen(false)
+    if (!hasMessages) setHomeDocId(f.file_id)
+    else if (waiting) toast('The answer is still on its way.', 'info')
+    else if (cited[f.filename]) citeAnswer(selectedId, cited[f.filename])
+    else toast(`This answer doesn’t cite ${f.filename}.`, 'info')
+  }
+  const homeDoc = docsInfo.files?.find(f => f.file_id === homeDocId) || null
+
+  // "Add documents" on Home: the library's file picker.
+  const uploadRef = useRef(null)
+  const addDocs = useCallback(() => uploadRef.current?.(), [])
+
+  const busy = isLoading || messages.some(m => m.streaming) || !backendReady
   useCiteLinking(selectedMsg?.id)
+  const total = docsInfo.total_files || 0
+  const asked = messages.filter(m => m.role === 'user').length
+  const summary = `${plural(asked, 'question')}, ${total > 1 ? `all ${total} documents` : plural(total, 'document')}`
 
-  const scrimOn = (narrow && sideOpen) || (!wide && evOpen)
-  const total   = docsInfo.total_files || 0
-  const docsLabel = `${total === 1 ? 'the' : `all ${total}`} document${total === 1 ? '' : 's'}`
-  const questions = messages.filter(m => m.role === 'user')
-  const title    = questions[0]?.content || 'New conversation'
-  const subtitle = hasMessages
-    ? `${questions.length} question${questions.length === 1 ? '' : 's'} · ${docsLabel}`
-    : total ? `Searching ${docsLabel}` : 'No documents yet'
+  const here = passage?.id === selectedMsg?.id ? passage : null
+  const source = (
+    <Source key={selectedMsg?.id || 'none'} message={selectedMsg} waiting={waiting} inline={narrow}
+      n={here?.n} jump={here?.jump} onTurn={n => setPassage({ id: selectedId, n })} />
+  )
+  const showColumn = hasMessages && sourceOpen && !narrow
 
   return (
     <>
-      <div className={`shell${evOpen ? '' : ' no-ev'}`}>
+      <div className={`shell${showColumn ? ' has-src' : ''}`}>
         <Sidebar
           docsInfo={docsInfo}
-          open={sideOpen}
+          docsLoaded={docsLoaded}
+          open={narrow && sideOpen}
           inert={narrow && !sideOpen}
           onClose={() => setSideOpen(false)}
           onNewChat={startNewChat}
           onDocsChanged={docsChanged}
           toast={toast}
           uploadRef={uploadRef}
+          onPickDoc={pickDoc}
+          pickedId={hasMessages ? null : homeDoc?.file_id}
+          cited={cited}
           onPlaybook={openPlay}
           onStats={openStats}
           onHistory={openHist}
@@ -325,47 +327,42 @@ export default function App() {
           onTheme={setTheme}
         />
 
-        <main className="center">
+        <main className="center" inert={narrow && sideOpen ? '' : undefined}>
           <TopBar
-            title={title}
-            subtitle={subtitle}
-            docsInfo={docsInfo}
+            summary={summary}
             backendStatus={backendStatus}
             hasMessages={hasMessages}
-            evOpen={evOpen}
+            sourceOpen={sourceOpen}
+            menuOpen={sideOpen}
             onMenu={() => setSideOpen(true)}
-            onToggleEvidence={() => setEvOpen(o => !o)}
-            onExport={format => apiExportConversation(sessionId, format).catch(err => alert(err.message))}
+            onToggleSource={() => setSourceOpen(o => !o)}
+            onExport={format => apiExportConversation(sessionId, format).catch(err => toast(err.message, 'err'))}
           />
 
           <ChatWindow
             messages={messages}
-            streamStatus={streamStatus}
             onSend={handleSend}
-            inputDisabled={inputDisabled}
+            busy={busy}
             topics={dynTopics}
-            topicsLoaded={topicsLoaded}
-            docCount={total}
+            docsInfo={docsInfo}
             selectedId={selectedMsg?.id}
-            onSelect={selectAnswer}
+            sourceOpen={sourceOpen || narrow}
+            inlineSource={narrow ? source : null}
+            onSelect={citeAnswer}
             onCite={citeAnswer}
-            onAddDocs={addDocs}
+            home={{ topicsLoaded, docsLoaded, doc: homeDoc, onAllDocs: () => setHomeDocId(null), onAddDocs: addDocs }}
           />
 
           {hasMessages && (
             <div className="dock">
-              <InputBar id="ask-dock" onSend={handleSend} isLoading={inputDisabled} placeholder="Ask a follow-up…" />
+              <InputBar id="ask-dock" label="Ask a follow-up question" onSend={handleSend} busy={busy} placeholder="Ask a follow-up question" />
             </div>
           )}
         </main>
 
-        <EvidencePanel open={evOpen} inert={!evOpen} onClose={() => setEvOpen(false)}
-          label={answerNo ? `· answer ${answerNo}` : ''}>
-          {selectedMsg && <Evidence key={selectedMsg.id} message={selectedMsg}
-            focus={focus?.id === selectedMsg.id ? focus : null} />}
-        </EvidencePanel>
+        {showColumn && source}
       </div>
-      <div className={`scrim${scrimOn ? ' on' : ''}`} onClick={closeOverlays} aria-hidden="true" />
+      <div className={`scrim${narrow && sideOpen ? ' on' : ''}`} onClick={() => setSideOpen(false)} aria-hidden="true" />
 
       <ToastStack toasts={toasts} />
       {showPlaybook && <PlaybookPanel onClose={() => setShowPlaybook(false)} />}

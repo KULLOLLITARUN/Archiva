@@ -1,9 +1,9 @@
 /** Toasts.jsx — short, self-dismissing status messages (upload results etc.). */
 
 import { useCallback, useRef, useState } from 'react'
-import { Check, Info, X } from 'lucide-react'
+import { AlertTriangle, Check, Info } from 'lucide-react'
 
-const ICON = { ok: Check, info: Info, err: X }
+const ICON = { ok: Check, info: Info, err: AlertTriangle }
 const LIFETIME_MS = 3500
 
 export function useToasts() {
@@ -23,8 +23,8 @@ export function ToastStack({ toasts }) {
       {toasts.map(t => {
         const Icon = ICON[t.type] || Info
         return (
-          <div key={t.id} className={`toast toast--${t.type}`}>
-            <span className="toast-icon"><Icon size={14} aria-hidden="true" /></span>
+          <div key={t.id} className="toast">
+            <Icon size={18} strokeWidth={1.8} className="ico" aria-hidden="true" />
             <span>{t.msg}</span>
           </div>
         )

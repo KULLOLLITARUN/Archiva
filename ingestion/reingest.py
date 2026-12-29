@@ -81,6 +81,9 @@ def refresh_all_from_disk(store, dir_path: str) -> Dict:
             content_hash=content_hash,
             chunks=new_chunks,
             file_type=file_type,
+            # This was the quick reading. A file Docling had read (or was to
+            # read) goes back in its queue instead of staying downgraded.
+            reread="waiting" if record.get("reread") else None,
         )
         refreshed.append(filename)
 

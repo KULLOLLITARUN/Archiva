@@ -3,3 +3,11 @@
 *.docx binary
 *.pkl  binary
 *.db   binary
+
+# cmd.exe can miss a label (goto, call :name) in a file with Unix line endings.
+*.bat text eol=crlf
+
+# Paragraphs are split on blank lines, so other line endings would cut the
+# evaluation documents into different passages on Windows than on Linux.
+eval/public_docs/*.txt text eol=lf
+eval/public_docs/*.csv text eol=lf

@@ -93,3 +93,12 @@ def test_refresh_all_from_disk_handles_mixed_persisted_and_missing_files(tmp_pat
 
     assert summary["refreshed"] == ["persisted.txt"]
     assert summary["skipped"] == ["missing.txt"]
+
+
+@pytest.mark.parametrize("before, after", [("done", "waiting"), ("failed", "waiting"), (None, None)])
+def test_refresh_sends_a_file_docling_had_read_back_to_docling(tmp_path, before, after):
+    save_uploaded_file(SAMPLE, "f1", "txt", str(tmp_path))
+    store = _seed_store("f1", "doc.txt", SAMPLE)
+    store.files["f1"]["reread"] = before
+    refresh_all_from_disk(store, str(tmp_path))
+    assert store.files["f1"]["reread"] == after

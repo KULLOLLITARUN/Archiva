@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 
-// Breakpoints shared with styles.css — keep the two in sync.
-export const WIDE = '(min-width: 1280px)'     // evidence is a column
-export const NARROW = '(max-width: 899px)'    // library is a menu, evidence a bottom sheet
+// Breakpoint shared with styles.css — keep the two in sync.
+export const NARROW = '(max-width: 899px)'    // library is a menu, the source sits under its answer
 
 export function matches(query) {
   return typeof matchMedia === 'function' && matchMedia(query).matches

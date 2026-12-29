@@ -78,6 +78,7 @@ def load_store_from_postgres() -> MultiDocStore:
             file_type=doc["file_type"],
             uploaded_at=_iso(doc.get("upload_time")),
             ocr=bool(doc.get("ocr")),
+            reread=doc.get("reread"),
         )
 
     return store
@@ -95,12 +96,14 @@ def sync_file_to_postgres(store: MultiDocStore, file_id: str) -> None:
     (db_replace_document) that also bumps store_version - so other worker
     processes either see the document fully or not at all.
 
-    Waits for the background embedding precompute thread first so
+    Waits for this file's background embedding precompute thread first so
     embeddings aren't written as NULL - same race this module's
     docstring-referenced old _save_store() used to guard against for
-    pickling, now guarding the Postgres write instead.
+    pickling, now guarding the Postgres write instead. Only this file's:
+    uploads call this on the event loop, which must not stall because some
+    other document is still embedding.
     """
-    store.wait_for_embeddings()
+    store.wait_for_embeddings(file_id)
 
     record = store.files.get(file_id)
     if record is None:
@@ -108,7 +111,7 @@ def sync_file_to_postgres(store: MultiDocStore, file_id: str) -> None:
 
     version = pg.db_replace_document(
         file_id, record["filename"], record["file_type"], record.get("hash"),
-        store.get_file_chunks(file_id), ocr=record.get("ocr", False),
+        store.get_file_chunks(file_id), ocr=record.get("ocr", False), reread=record.get("reread"),
     )
     synchronizer.note_local_write(version)
 
@@ -129,6 +132,11 @@ def register_pending_document(file_id: str, filename: str, file_type: str, conte
 def set_document_status(file_id: str, status: str, message: Optional[str] = None) -> None:
     """Change a pending document's status (e.g. 'failed') and tell other workers."""
     synchronizer.note_local_write(pg.db_set_document_status(file_id, status, message))
+
+
+def set_reread_state(file_id: str, state: Optional[str]) -> None:
+    """Record how a second reading ended (e.g. 'failed') and tell other workers."""
+    synchronizer.note_local_write(pg.db_set_reread_state(file_id, state))
 
 
 # ── Multi-process synchronisation ────────────────────────────────────────────────

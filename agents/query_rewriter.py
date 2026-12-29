@@ -12,7 +12,7 @@ SonarQube notes:
 """
 
 from config import GROQ_FAST
-from llm.groq_manager import groq_manager, light_completion_params
+from llm.groq_manager import groq_manager, light_completion
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -57,15 +57,14 @@ def rewrite_for_retry(
     )
 
     try:
-        current_key, client = groq_manager.get_client()
-        response = client.chat.completions.create(
-            model=GROQ_FAST,
+        _, client = groq_manager.get_client()
+        response = light_completion(
+            client, GROQ_FAST,
             messages=[
                 {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user",   "content": user_message},
             ],
-            temperature=_TEMPERATURE,
-            **light_completion_params(GROQ_FAST, _MAX_TOKENS),
+            temperature=_TEMPERATURE, max_tokens=_MAX_TOKENS,
         )
         raw_query: str = response.choices[0].message.content or ""
         # Reasoning models sometimes append their own deliberation after the

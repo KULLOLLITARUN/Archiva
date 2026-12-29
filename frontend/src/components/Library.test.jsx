@@ -30,6 +30,16 @@ describe('docs helpers', () => {
     expect(docStatus({ status: 'failed' }).text).toBe('Processing failed')
   })
 
+  it('says how far a second, detailed reading is, and how it ended', () => {
+    const pdf = reread => docStatus({ ...ready, filename: 'guide.pdf', reread })
+    expect(pdf({ state: 'waiting', progress: null })).toEqual({ tone: 'ok', text: 'Ready. Detailed reading: queued', progress: null })
+    expect(pdf({ state: 'reading', progress: null }).text).toBe('Ready. Detailed reading: starting')
+    expect(pdf({ state: 'reading', progress: [10, 40] })).toEqual({ tone: 'ok', text: 'Ready. Detailed reading: 10\u00a0of\u00a040\u00a0pages', progress: 0.25 })
+    expect(pdf({ state: 'done', progress: null }).text).toBe('49 passages, read in detail')
+    expect(pdf({ state: 'failed', progress: null }).text).toBe('49 passages. Detailed reading failed')
+    expect(pdf(null).text).toBe('49 passages')      // not set up: nothing is claimed
+  })
+
   it('badges by extension, and scans in progress as OCR', () => {
     expect(docBadge(ready)).toEqual({ type: 'doc', label: 'DOC' })
     expect(docBadge({ filename: 'notes.md', status: 'ready' })).toEqual({ type: 'txt', label: 'MD' })
@@ -51,6 +61,41 @@ describe('Library', () => {
     expect(screen.getByRole('progressbar', { name: 'OCR progress for scan2.pdf' })).not.toHaveAttribute('aria-valuenow')
     expect(screen.getByText('OCR found no readable text')).toBeInTheDocument()
     expect(screen.getByLabelText('Cancel and remove scan.pdf')).toBeInTheDocument()
+  })
+
+  it('shows a detailed reading in progress on a document that can already be used', () => {
+    const onPick = vi.fn()
+    lib([{ ...ready, filename: 'guide.pdf', reread: { state: 'reading', progress: [10, 40] } }], { onPick })
+    expect(screen.getByRole('progressbar', { name: 'Detailed reading of guide.pdf' })).toHaveAttribute('aria-valuenow', '25')
+    fireEvent.click(screen.getByRole('button', { name: 'guide.pdf' }))
+    expect(onPick).toHaveBeenCalled()
+    expect(screen.getByLabelText('Remove guide.pdf')).toBeInTheDocument()
+    expect(screen.queryByText(/OCR/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the status line in short windows when it says more than a count', () => {
+    // styles.css hides .doc-s of ready rows there, except on .doc--tell.
+    const row = (name, state) => ({ ...ready, file_id: name, filename: name, reread: state && { state, progress: null } })
+    lib([row('a.pdf', 'failed'), row('b.pdf', 'reading'), row('c.pdf', 'waiting'), row('d.pdf', 'done'), row('e.pdf', null)])
+    const told = [...document.querySelectorAll('.doc--tell .doc-n')].map(n => n.textContent)
+    expect(told).toEqual(['a.pdf', 'b.pdf', 'c.pdf'])
+  })
+
+  it('picks a document that is ready, and only that', () => {
+    const onPick = vi.fn()
+    lib([ready, reading, failed], { onPick, pickedId: 'f1' })
+    const row = screen.getByRole('button', { name: 'Plan.docx' })
+    expect(row).toHaveAttribute('aria-current', 'true')
+    fireEvent.click(row)
+    expect(onPick).toHaveBeenCalledWith(ready)
+    expect(screen.queryByRole('button', { name: 'scan.pdf' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'blurry.pdf' })).not.toBeInTheDocument()
+  })
+
+  it('shows the numbers the answer cites a document by, and which came from a scan', () => {
+    lib([ready, { ...ready, file_id: 'f9', filename: 'fax.pdf', ocr: true }], { cited: { 'Plan.docx': [1, 3] } })
+    expect(screen.getByText('1, 3')).toHaveTextContent('Cited as 1, 3')
+    expect(screen.getByText('49 passages, from a scan')).toBeInTheDocument()
   })
 
   it('says so when the library is empty', () => {

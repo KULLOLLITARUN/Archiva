@@ -1,11 +1,10 @@
-/** InputBar.jsx — the composer: auto-resizing textarea and send button. */
+/** InputBar.jsx: the question box, a text area that grows with what is typed. */
 
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { ArrowUp, Loader2 } from 'lucide-react'
 
-const MAX_HEIGHT = 200   // matches .composer textarea max-height
+const MAX_HEIGHT = 200   // matches .field textarea max-height
 
-export default function InputBar({ onSend, isLoading, placeholder = 'Ask anything about your documents…', id = 'ask' }) {
+export default function InputBar({ onSend, busy, placeholder = 'Type a question', id = 'ask', label = null }) {
   const [value, setValue] = useState('')
   const textareaRef = useRef(null)
 
@@ -17,12 +16,15 @@ export default function InputBar({ onSend, isLoading, placeholder = 'Ask anythin
     ta.style.height = Math.min(ta.scrollHeight, MAX_HEIGHT) + 'px'
   }, [value])
 
+  // While an answer is on its way the next question can already be typed, just
+  // not sent: disabling the box would drop the cursor and the half-typed text.
   const handleSend = useCallback(() => {
     const trimmed = value.trim()
-    if (!trimmed || isLoading) return
+    if (!trimmed) { textareaRef.current?.focus(); return }
+    if (busy) return
     onSend(trimmed)
     setValue('')
-  }, [value, isLoading, onSend])
+  }, [value, busy, onSend])
 
   const handleKey = useCallback((e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -32,32 +34,18 @@ export default function InputBar({ onSend, isLoading, placeholder = 'Ask anythin
   }, [handleSend])
 
   return (
-    <div className="composer">
-      <label htmlFor={id} className="sr">Ask a question</label>
+    <div className="field">
+      {label && <label htmlFor={id} className="sr">{label}</label>}
       <textarea
         id={id}
         ref={textareaRef}
-        placeholder={isLoading ? 'Archiva is searching…' : placeholder}
+        placeholder={placeholder}
         value={value}
         onChange={e => setValue(e.target.value)}
         onKeyDown={handleKey}
-        disabled={isLoading}
         rows={1}
       />
-      <div className="composer-bar">
-        <button
-          type="button"
-          className="send"
-          onClick={handleSend}
-          disabled={!value.trim() || isLoading}
-          aria-label="Send message"
-          title="Send (Enter)"
-        >
-          {isLoading
-            ? <Loader2 size={16} strokeWidth={2} className="ico spin" aria-hidden="true" />
-            : <ArrowUp size={16} strokeWidth={2} className="ico" aria-hidden="true" />}
-        </button>
-      </div>
+      <button type="button" className="btn" onClick={handleSend} disabled={busy}>Ask</button>
     </div>
   )
 }

@@ -1,5 +1,6 @@
 /**
- * theme.js — Paper (light) / Ink (dark) theme state.
+ * theme.js — light / dark theme state, stored as 'paper' / 'ink' (the names the
+ * themes used to have) so a choice saved earlier still counts.
  *
  * index.html applies the theme before first paint; this hook takes over from
  * there. Until the user picks one explicitly, the theme follows the system

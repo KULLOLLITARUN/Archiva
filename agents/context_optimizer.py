@@ -134,15 +134,30 @@ def apply_mmr(
 
 # ── Chunk compression ─────────────────────────────────────────────────────────
 
+def truncate_words(text: str, max_words: int) -> str:
+    """
+    Return the first *max_words* words of *text*, spacing and line breaks intact.
+
+    " ".join(text.split()[:n]) also counts words, but it turns every line break
+    into a space. A table is one row per line, so its rows ran together and the
+    model had to guess which value belonged to which row.
+    """
+    if max_words <= 0:
+        return ""
+    for count, word in enumerate(re.finditer(r"\S+", text), start=1):
+        if count == max_words:
+            return text[:word.end()]
+    return text
+
+
 def compress_chunk(chunk: dict, max_tokens: int = MAX_CHUNK_TOKENS) -> dict:
     """
     Hard-truncate the chunk text to *max_tokens* words.
     Returns a shallow copy with the text field trimmed (never modifies in-place).
     """
-    words = chunk["text"].split()
-    if len(words) <= max_tokens:
+    if len(chunk["text"].split()) <= max_tokens:
         return chunk
-    trimmed = " ".join(words[:max_tokens]) + " […]"
+    trimmed = truncate_words(chunk["text"], max_tokens) + " […]"
     return {**chunk, "text": trimmed}
 
 

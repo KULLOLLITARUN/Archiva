@@ -4,7 +4,8 @@ cache/semantic_cache.py — In-memory semantic query cache.
 Production Upgrade Part 2 — Semantic Query Cache:
   - Uses the dense embedder (all-MiniLM-L6-v2) to embed incoming queries.
   - On lookup(): computes cosine similarity to all cached query embeddings.
-    If max similarity >= SEMANTIC_CACHE_THRESHOLD → returns cached result.
+    A cached query is a hit if similarity >= SEMANTIC_CACHE_THRESHOLD AND it
+    asks for the same thing word for word (see _key_words).
   - On store(): adds the query embedding + result to the cache.
   - LRU eviction via OrderedDict: once MAX_SIZE is reached, oldest entry dropped.
   - Thread-safe via threading.Lock.
@@ -21,11 +22,38 @@ Usage:
     return result
 """
 
+import re
 import threading
 from collections import OrderedDict
-from typing import Optional
+from typing import Optional, Tuple
 
 from config import SEMANTIC_CACHE_THRESHOLD, SEMANTIC_CACHE_MAX_SIZE
+
+
+# Words that never change what is being asked. Kept tiny on purpose: "from"/"to",
+# "can", "was" and every question word do change it.
+_FILLER_WORDS = frozenset({"a", "an", "the", "me", "please", "is", "are", "do", "does"})
+_IS_CONTRACTION_RE = re.compile(r"\b(what|who|when|where|how)'s\b")
+_EDGE_PUNCTUATION = "?.,!;:\"'()[]"
+
+
+def _key_words(query: str) -> Tuple[str, ...]:
+    """
+    The words of *query* that decide its answer, in order.
+
+    Similarity alone can't tell a rewording from a different question: "the
+    total on invoice 1042" vs "1043" scores 0.98, and "migrate from Azure to
+    AWS" vs "from AWS to Azure" 0.995, above most genuine rewordings. No
+    threshold separates the two, and a wrong hit answers with another
+    question's facts. So a hit also needs the same words in the same order.
+    A rewording this misses only costs one more LLM call.
+
+    Words are split on spaces, not on punctuation, so "4.1", "INV-0041" and
+    "C++" stay whole.
+    """
+    text = _IS_CONTRACTION_RE.sub(r"\1 is", query.lower())
+    words = (w.strip(_EDGE_PUNCTUATION) for w in text.split())
+    return tuple(w for w in words if w and w not in _FILLER_WORDS)
 
 
 class SemanticCache:
@@ -41,7 +69,7 @@ class SemanticCache:
         self._threshold = threshold
         self._max_size  = max_size
         self._lock      = threading.Lock()
-        # OrderedDict[query_str, (embedding, result_dict)]
+        # OrderedDict[query_str, (embedding, key_words, result_dict)]
         self._store: OrderedDict = OrderedDict()
         self._hits   = 0
         self._misses = 0
@@ -68,7 +96,8 @@ class SemanticCache:
 
     def lookup(self, query: str) -> Optional[dict]:
         """
-        Return the cached result if a semantically similar query was seen before.
+        Return the cached result if the same question was asked before, allowing
+        for small differences in wording (see _key_words).
         Returns None on a cache miss.
         """
         embedder = self._get_embedder()
@@ -79,11 +108,15 @@ class SemanticCache:
         if query_vec is None:
             return None
 
+        key_words = _key_words(query)
+
         with self._lock:
             best_sim = 0.0
             best_key = None
 
-            for key, (cached_vec, _result) in self._store.items():
+            for key, (cached_vec, cached_words, _result) in self._store.items():
+                if cached_words != key_words:
+                    continue
                 sim = self._cosine(query_vec, cached_vec)
                 if sim > best_sim:
                     best_sim = sim
@@ -93,7 +126,7 @@ class SemanticCache:
                 # Move to end (most-recently-used)
                 self._store.move_to_end(best_key)
                 self._hits += 1
-                cached_result = self._store[best_key][1]
+                cached_result = self._store[best_key][2]
                 print(
                     f"  [CACHE HIT]  [semantic] sim={best_sim:.3f} "
                     f"query='{query[:60]}'"
@@ -124,7 +157,7 @@ class SemanticCache:
             if len(self._store) >= self._max_size:
                 self._store.popitem(last=False)
 
-            self._store[query] = (query_vec, result)
+            self._store[query] = (query_vec, _key_words(query), result)
 
     def stats(self) -> dict:
         """Return hit/miss statistics for observability."""

@@ -78,6 +78,110 @@ _OUTLINE_LABEL_RE: re.Pattern = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
+# ── Partly answered questions ──────────────────────────────────────────────────
+# The prompt tells the model to write "Not found in the document" for anything
+# the context lacks, so a two-part question often comes back as one answered
+# part plus that sentence. Finding the phrase anywhere used to refuse the whole
+# answer and throw the answered part away.
+
+NOT_FOUND_RE: re.Pattern = re.compile(r"\bnot\s+found\s+in\s+the\s+documents?\b", re.IGNORECASE)
+
+_SENTENCE_END_RE: re.Pattern = re.compile(r"(?<=[.!?])\s+")
+_JOINER_RE: re.Pattern = re.compile(
+    r"\s*;\s*|,?\s+(?:and|but|while|whereas|however|although|though)\s+", re.IGNORECASE,
+)
+# Tells "The fee is 500 and the date is not found" (a fact, then a gap) from
+# "The names and addresses are not found" (one gap): only the first has a
+# statement before the "and". \x00 is a hidden citation, see answered_part().
+_ASSERTS_RE: re.Pattern = re.compile(r"\d|\x00|\b(?:is|are|was|were|has|have|will|must)\b", re.IGNORECASE)
+_HIDDEN_CITATION_RE: re.Pattern = re.compile(r"\x00(\d+)\x00")
+# "**When does it renew?**": the heading agents/loop.py puts over each sub-answer.
+_QUESTION_HEADING_RE: re.Pattern = re.compile(r"\s*\*\*.+\?\*\*\s*")
+
+# Other ways of saying the documents lack something, which models add around
+# the phrase ("The document does not mention stock options."). Not an answer.
+_ABSENCE_RE: re.Pattern = re.compile(
+    r"\b(?:do|does|did)(?:\s+not|n't)\s+(?:mention|contain|state|specify|include|provide|say|cover)"
+    r"|\bno\s+(?:information|mention|details?)\b"
+    r"|\bnot\s+(?:mentioned|stated|specified|provided|covered)\b",
+    re.IGNORECASE,
+)
+
+
+def _drop_not_found_clause(sentence: str) -> str:
+    """*sentence* without its "not found" clause; other clauses that state something stay."""
+    match = NOT_FOUND_RE.search(sentence)
+    if not match:
+        return sentence
+    before, after = sentence[:match.start()], sentence[match.end():]
+    kept: List[str] = []
+    joins = list(_JOINER_RE.finditer(before))
+    if joins:
+        kept.append(before[:joins[-1].start()])
+    join = _JOINER_RE.search(after)
+    if join:
+        kept.append(_drop_not_found_clause(after[join.end():]))
+    return " ".join(clause for clause in kept if _ASSERTS_RE.search(clause))
+
+
+def answered_part(answer: str) -> str:
+    """
+    *answer* without its "Not found in the document" statements: what it
+    actually claims, so what the grounding checks should look at. Unchanged
+    when it has none, empty when it says nothing else.
+    """
+    if not NOT_FOUND_RE.search(answer):
+        return answer
+
+    # Citations are hidden while splitting: file names contain "and" and ". ".
+    citations: List[str] = []
+
+    def hide(match: re.Match) -> str:
+        citations.append(match.group(0))
+        return f"\x00{len(citations) - 1}\x00"
+
+    lines: List[str] = []
+    gap_below = text_below = False   # what sits under the current line, up to the next heading
+    for line in reversed(CITATION_RE.sub(hide, answer).splitlines()):
+        if _QUESTION_HEADING_RE.fullmatch(line):
+            # A sub-question with nothing left under it wasn't answered; its own
+            # wording and numbers aren't claims.
+            if text_below or not gap_below:
+                lines.append(line)
+            gap_below = text_below = False
+            continue
+        if NOT_FOUND_RE.search(line):
+            gap_below = True
+            line = " ".join(filter(None, map(_drop_not_found_clause, _SENTENCE_END_RE.split(line))))
+        if re.search(r"[^\W_]", _HIDDEN_CITATION_RE.sub("", line)):
+            text_below = True
+            lines.append(line)
+
+    kept = "\n".join(reversed(lines))
+    return _HIDDEN_CITATION_RE.sub(lambda m: citations[int(m.group(1))], kept)
+
+
+def _answers_something(query: str, answer: str, part: str, chunks: List[dict]) -> bool:
+    """
+    True if *part* (answered_part(answer)) tells the user something, rather
+    than being commentary around a plain "Not found in the document."
+    """
+    opening = CITATION_RE.sub("", answer).lstrip(" *_>#-")
+    bare_refusal = NOT_FOUND_RE.match(opening)
+    if bare_refusal and re.match(r"[*_\s]*(?:[.!]|$)", opening[bare_refusal.end():], re.MULTILINE):
+        # "Not found in the document. The context only covers leave." The prompt
+        # requires a citation on every claim, so without one it's an explanation.
+        if not CITATION_RE.search(part):
+            return False
+
+    sentences = _SENTENCE_END_RE.split(CITATION_RE.sub(" ", part).replace("\n", ". "))
+    facts = strip_structural_numbers(" ".join(s for s in sentences if not _ABSENCE_RE.search(s)))
+    if set(_extract_numbers(facts)) - set(_extract_numbers(query)):
+        return True   # whether the number is right is for the grounding check
+    new_words = {w for w in _filter_stopwords(facts) - _filter_stopwords(query) if len(w) > 2}
+    return bool(new_words & _filter_stopwords(_all_chunk_text(chunks)))
+
+
 # ── Failure type constants ────────────────────────────────────────────────────
 
 _FT_RETRIEVAL     = "RETRIEVAL_FAILURE"
@@ -404,16 +508,20 @@ def reflect(
     answer_stripped = answer.strip()
 
     # ── Check 1: Explicit not-found marker ───────────────────────────────────
-    if "not found in the document" in answer_stripped.lower():
+    # Refused only if that's all the answer says. When part of the question was
+    # answered, the checks below run on that part (see answered_part()).
+    partial  = NOT_FOUND_RE.search(answer_stripped) is not None
+    answered = answered_part(answer_stripped)
+    if partial and not _answers_something(query, answer_stripped, answered, chunks):
         return _decision("refuse", "explicit_not_found", 0.0, attempt)
 
     # ── Check 2: Answer too short ─────────────────────────────────────────────
     # A terse answer is fine when it carries a fact from the documents
     # ("Daniel Okafor is the account manager." is 6 words). Only short
     # answers that add nothing beyond the question ("Yes.", an echo of the
-    # question) are retried.
+    # question) are retried. A partial answer already showed it adds something.
     word_count = len(answer_stripped.split())
-    if word_count < _MIN_ANSWER_WORDS and not _adds_grounded_fact(query, answer_stripped, chunks):
+    if not partial and word_count < _MIN_ANSWER_WORDS and not _adds_grounded_fact(query, answer_stripped, chunks):
         if attempt < 2:
             return _decision("retry_search", "answer_too_short", 0.0, attempt)
         return _decision("refuse", "answer_too_short_max_attempts", 0.0, attempt)
@@ -423,7 +531,7 @@ def reflect(
         return _decision("refuse", "no_chunks_retrieved", 0.0, attempt)
 
     # ── Pre-compute overlap ────────────────────────────────────────────────────
-    claims        = CITATION_RE.sub(" ", answer_stripped)
+    claims        = CITATION_RE.sub(" ", answered)
     overlap_ratio = _compute_overlap(claims, chunks)
     chunk_text    = _all_chunk_text(chunks)
 

@@ -12,13 +12,13 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { FileText, Gauge, RefreshCw, Wrench } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
+import FileName from './FileName.jsx'
 import Modal from './Modal.jsx'
 import { adminDeleteAllDocuments, adminDeleteDocument, adminGetDocuments, adminGetStats, apiReload } from '../api.js'
 import { docBadge } from '../docs.js'
 
 const TABS = ['Overview', 'Documents', 'Maintenance']
-const TAB_ICON = { Documents: FileText, Maintenance: Wrench }
 const n = v => (typeof v === 'number' ? v.toLocaleString() : '—')
 const plural = (k, word) => `${n(k)} ${word}${k === 1 ? '' : 's'}`
 
@@ -26,7 +26,7 @@ function Tile({ label, value, note }) {
   return (
     <div className="st-tile">
       <span className="st-l">{label}</span>
-      <b className="tabular">{value}</b>
+      <b>{value}</b>
       {note && <span className="st-note">{note}</span>}
     </div>
   )
@@ -120,15 +120,11 @@ function Overview({ s }) {
 }
 
 function DocRow({ d, confirming, onAsk, onCancel, onDelete }) {
-  const badge = docBadge(d)
   const state = d.is_deleted ? 'Removed' : d.status === 'ready' ? 'Active' : d.status === 'processing' ? 'Reading' : 'Failed'
   return (
     <tr className={d.is_deleted ? 'is-del' : ''}>
       <td className="dt-name">
-        <div>
-          <span className={`ftype ft-${badge.type}`} aria-hidden="true">{badge.label}</span>
-          <span title={d.filename}>{d.filename}</span>
-        </div>
+        <FileName>{d.filename}</FileName> <span className="dt-type">{docBadge(d).label}</span>
       </td>
       <td className="tabular" data-l="Passages">{n(d.chunk_count)}</td>
       <td className="tabular" data-l="Uploaded">{d.upload_time?.slice(0, 10) || '—'}</td>
@@ -167,7 +163,7 @@ function Documents({ docs, onDeleted, toast }) {
   return (
     <div className="dt-wrap">
       <div className="dt-bar">
-        <span>{plural(docs.length - removed, 'active document')}</span>
+        <span>{plural(docs.length - removed, 'document')}</span>
         {removed > 0 && (
           <label className="dt-toggle">
             <input type="checkbox" checked={showRemoved} onChange={e => setShowRemoved(e.target.checked)} />
@@ -252,7 +248,7 @@ function Maintenance({ docCount, onChanged, toast }) {
           <span>Adds files placed in <code>test_docs/</code> on the server. Files already in the library are skipped.</span>
         </div>
         <button type="button" className="dt-del mt-go" onClick={reindex} disabled={reloading}>
-          <RefreshCw size={14} strokeWidth={1.75} className={`ico${reloading ? ' spin' : ''}`} aria-hidden="true" />
+          <RefreshCw size={16} strokeWidth={1.8} className={`ico${reloading ? ' spin' : ''}`} aria-hidden="true" />
           {reloading ? 'Indexing…' : 'Re-index'}
         </button>
       </div>
@@ -307,21 +303,16 @@ export default function AdminDashboard({ onClose, onDocsChanged, toast, docCount
 
   const data = tab === 'Overview' ? stats : docs
   return (
-    <Modal title="Stats & maintenance" sub="What is indexed, how questions went, and library upkeep" icon={Gauge} wide onClose={onClose} className="adm">
+    <Modal title="Stats & maintenance" sub="What is indexed, how questions went, and library upkeep" wide onClose={onClose} className="adm">
       <div className="adm-bar">
         <div className="seg" role="tablist" aria-label="Stats and maintenance">
-          {TABS.map(t => {
-            const Icon = TAB_ICON[t]
-            return (
-              <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
-                {Icon && <Icon size={14} strokeWidth={1.75} className="ico" aria-hidden="true" />}{t}
-              </button>
-            )
-          })}
+          {TABS.map(t => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>
+          ))}
         </div>
         {tab !== 'Maintenance' && (
-          <button type="button" className="ibtn" onClick={() => fetchTab(tab)} disabled={busy} aria-label="Refresh">
-            <RefreshCw size={16} strokeWidth={1.75} className={`ico${busy ? ' spin' : ''}`} aria-hidden="true" />
+          <button type="button" className="round" onClick={() => fetchTab(tab)} disabled={busy} aria-label="Refresh">
+            <RefreshCw size={18} strokeWidth={1.8} className={`ico${busy ? ' spin' : ''}`} aria-hidden="true" />
           </button>
         )}
       </div>

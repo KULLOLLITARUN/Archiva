@@ -10,7 +10,7 @@
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 
-const TAG_RE = /[ \t]*[[【]\s*Source:([^\]】]*)[\]】]/gi
+export const TAG_RE = /[ \t]*[[【]\s*Source:([^\]】]*)[\]】]/gi
 // A citation still streaming in ("[Sou", "[Source: Azu") has no closing
 // bracket yet and would flash on screen before being replaced.
 const OPEN_TAG_TAIL_RE = /[ \t]*[[【]\s*([A-Za-z]{0,6}:?[^\]】]{0,200})$/
@@ -75,6 +75,10 @@ function citeButton(nums, answerId) {
   return `<button type="button" class="cite" data-a="${answerId}" data-ns="${nums.join(' ')}" aria-label="${label}">${nums[0]}</button>`
 }
 
+// A number belongs to the word before it and must not start a line alone. (A
+// no-break space isn't enough: browsers may still break beside a button.)
+const CITED_WORD_RE = /[^\s<>]{0,24} <button type="button" class="cite"[^>]*>\d+<\/button>/g
+
 // Models write look-alike spaces (no-break, narrow no-break, thin...) where a
 // plain one belongs, e.g. "token t" for "token t". Browsers draw a narrow
 // no-break space almost invisibly, so the words read as "tokent".
@@ -97,5 +101,6 @@ export function answerHtml(content = '', sources = [], { answerId = '', streamin
     text = text.replace(/(<button type="button" class="cite"[^>]*>\d+<\/button>)(\s*\1)+/g, '$1')
   }
   text = text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
-  return DOMPurify.sanitize(marked.parse(text), { ADD_ATTR: ['data-a', 'data-ns'] })
+  const html = marked.parse(text).replace(CITED_WORD_RE, '<span class="cite-end">$&</span>')
+  return DOMPurify.sanitize(html, { ADD_ATTR: ['data-a', 'data-ns'] })
 }

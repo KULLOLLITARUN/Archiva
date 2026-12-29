@@ -13,7 +13,9 @@ Fix #14: Added ungrounded_numbers check: if the answer contains
 import re
 from typing import Dict, List
 
-from agents.reflection import CITATION_RE, _filter_stopwords, strip_structural_numbers
+from agents.reflection import (
+    CITATION_RE, NOT_FOUND_RE, _filter_stopwords, answered_part, strip_structural_numbers,
+)
 
 # Matches standalone numbers, percentages, dates, and version numbers
 # e.g. "42", "3.14", "99%", "2024-04-10", "v1.2.3", "10ms"
@@ -42,8 +44,10 @@ def validate(answer: str, chunks: List[dict]) -> Dict:
     Returns:
         {"valid": True, "flagged": bool, "reason": str}
     """
-    # Check 1: explicit not-found response is always valid
-    if "not found" in answer.lower():
+    # Check 1: a response that only says "not found" is always valid. One that
+    # also answers part of the question is checked on that part.
+    claims = CITATION_RE.sub(" ", answered_part(answer))
+    if NOT_FOUND_RE.search(answer) and (not chunks or not claims.strip()):
         return {"valid": True, "flagged": False, "reason": "not_found_response"}
 
     # Check against what the model was shown: the loop prompts with each
@@ -51,7 +55,6 @@ def validate(answer: str, chunks: List[dict]) -> Dict:
     # copied correctly from that wider section ("3-8 minutes") isn't in the
     # child chunk's own text and was flagged as made up.
     all_chunk_text = " ".join(c.get("_context_text") or c.get("text", "") for c in chunks)
-    claims = CITATION_RE.sub(" ", answer)
 
     # Letters-only words, as reflection counts them: splitting on whitespace
     # kept markdown and punctuation attached ("**ICICI**", "bank,"), so

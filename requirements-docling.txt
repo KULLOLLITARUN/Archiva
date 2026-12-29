@@ -1,0 +1,4 @@
+# Better reading of PDF tables and headings (optional). NOT for the app's own
+# environment: Docling needs httpx>=0.28, which the pinned groq client cannot
+# start with. setup_docling.py installs this into a folder of its own.
+docling==2.159.2

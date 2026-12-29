@@ -1,11 +1,34 @@
 /**
- * suggest.js — "Ask next" questions under the latest answer.
+ * suggest.js — the questions offered on the home page and, as "Ask next",
+ * under the latest answer.
  *
- * Picked from the same /suggestions topics as the home page's starter
- * cards (questions the backend generated from the documents), ranked by
- * how many words they share with the last question and answer. Nothing
- * here claims a question is answerable; it's the same pool Home offers.
+ * Both come from the same pool: the /suggestions topics, questions the backend
+ * generated from the documents. Nothing here claims a question is answerable.
  */
+
+/**
+ * The home page's questions as [{ prompt, file }]. `file` is the document the
+ * backend's search matched, or null when it didn't say. All of them, taking one
+ * document after the other so the first few aren't all about the same one; or
+ * only the ones about `filename`.
+ */
+export function starterQuestions(topics = [], filename = null) {
+  const seen = new Set()
+  const groups = new Map()
+  for (const t of topics) {
+    (t.prompts || []).forEach((prompt, i) => {
+      if (seen.has(prompt)) return
+      seen.add(prompt)
+      const file = t.files?.[i] || null
+      const key = file || `topic ${t.label}`
+      groups.set(key, [...(groups.get(key) || []), { prompt, file }])
+    })
+  }
+  if (filename) return groups.get(filename) || []
+  const lists = [...groups.values()]
+  const longest = Math.max(0, ...lists.map(l => l.length))
+  return Array.from({ length: longest }, (_, i) => lists.flatMap(l => l[i] || [])).flat()
+}
 
 const STOP = new Set(('the a an and or of to in on for is are was were be been by with as at from that this these those it its ' +
   'into than then there their they them which who whom what when where how why not no but if so such can could should would ' +
@@ -18,9 +41,9 @@ const words = text => new Set(
 const norm = q => q.trim().toLowerCase().replace(/\s+/g, ' ')
 
 /**
- * Up to `n` questions not yet asked in this conversation, most related to
- * the latest exchange first, at most `perTopic` from one topic so the
- * row isn't three rewordings of the same thing.
+ * "Ask next": up to `n` questions not yet asked in this conversation, the ones
+ * sharing most words with the last question and answer first, and at most
+ * `perTopic` from one topic so the list isn't three rewordings of one thing.
  */
 export function nextQuestions(topics = [], messages = [], n = 3, perTopic = 2) {
   const asked = new Set(messages.filter(m => m.role === 'user').map(m => norm(m.content || '')))

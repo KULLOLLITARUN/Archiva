@@ -39,16 +39,16 @@ describe('Modal', () => {
 })
 
 describe('PlaybookPanel', () => {
-  it('describes the current UI, not the old one', () => {
+  it('describes the current UI, not an old one', () => {
     render(<PlaybookPanel onClose={() => {}} />)
     const text = screen.getByRole('dialog').textContent
-    for (const label of ['Grounded', 'Self-healed', 'Not fully verified', 'Another question', 'Evidence', 'Markdown, CSV and HTML']) {
+    for (const label of ['Passed every check', 'Partly answered', 'Not fully verified', 'What was checked', 'Light and Dark', 'Markdown, CSV and HTML']) {
       expect(text).toContain(label)
     }
     // JSX drops a line break between an element and text; these need their spaces.
     expect(text).toContain('Enter (Shift + Enter for a new line)')
     expect(text).toContain('New conversation (or N) starts fresh')
-    for (const stale of ['Smart Suggestions', 'source chip', 'Documents button', 'top-right']) {
+    for (const stale of ['Grounded', 'Self-healed', 'Evidence', 'Another question', 'Paper', 'pill', 'top-right']) {
       expect(text).not.toContain(stale)
     }
   })

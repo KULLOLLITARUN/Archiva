@@ -34,6 +34,8 @@ Usage:
     python eval/run_answer_eval.py --save-baseline      # record this run as the baseline
     python eval/run_answer_eval.py --store db --cases eval/answer_cases.local.json
         # your own questions against the documents loaded in Postgres (read-only)
+    python eval/run_answer_eval.py --store public --cases eval/public_cases.json
+        # harder questions about long public documents (see eval/run_public_eval.py)
 
 Exit code is non-zero if the pass rate is below --min-pass, or if any case
 could not be run because the provider kept failing.
@@ -54,6 +56,7 @@ from eval.answer_grading import grade, is_unavailable, validate_case  # noqa: E4
 EVAL_DIR = Path(__file__).parent
 DEFAULT_CASES = EVAL_DIR / "answer_cases.json"
 DEFAULT_BASELINE = EVAL_DIR / "answer_baseline.json"
+PUBLIC_BASELINE = EVAL_DIR / "public_answer_baseline.json"
 RESULTS_DIR = EVAL_DIR / "results"
 
 MIN_PASS_RATE = 0.8
@@ -109,8 +112,11 @@ def build_store(kind: str):
     if kind == "db":
         from db.store_sync import load_store_from_postgres   # read-only SELECTs
         return load_store_from_postgres()
-    from eval.run_eval import build_store as build_fixture_store
-    store = build_fixture_store()
+    if kind == "public":
+        from eval.run_public_eval import build_store as build_documents
+    else:
+        from eval.run_eval import build_store as build_documents
+    store = build_documents()
     store.wait_for_embeddings()
     return store
 
@@ -222,16 +228,21 @@ def compare_to_baseline(records, summary, baseline_path: Path):
 def main() -> int:
     parser = argparse.ArgumentParser(description="End-to-end answer-quality eval.")
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
-    parser.add_argument("--store", choices=("fixtures", "db"), default="fixtures",
-                        help="fixtures: eval/fixtures/*.txt. db: documents loaded in Postgres (read-only).")
+    parser.add_argument("--store", choices=("fixtures", "public", "db"), default="fixtures",
+                        help="fixtures: eval/fixtures/*.txt. public: eval/public_docs/. "
+                             "db: documents loaded in Postgres (read-only).")
     parser.add_argument("--only", action="append", help="Run only this category (repeatable).")
     parser.add_argument("--case", help="Run a single case by id.")
     parser.add_argument("--pace", type=float, default=4.0,
                         help="Seconds to wait between cases, to stay under the provider's rate limit.")
     parser.add_argument("--min-pass", type=float, default=MIN_PASS_RATE)
-    parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
+    parser.add_argument("--baseline", type=Path, help="Default: the baseline of the chosen --store.")
     parser.add_argument("--save-baseline", action="store_true", help="Save this run as the baseline.")
     args = parser.parse_args()
+    if args.baseline is None:
+        # The two sets differ in difficulty, so one must never be compared with,
+        # or saved over, the other's baseline.
+        args.baseline = PUBLIC_BASELINE if args.store == "public" else DEFAULT_BASELINE
 
     cases = load_cases(args.cases, args.only, args.case)
     if not cases:

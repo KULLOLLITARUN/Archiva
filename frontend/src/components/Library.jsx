@@ -1,32 +1,42 @@
 /**
- * Library.jsx — the documents in the sidebar: upload (drop or browse),
- * one row per document with its type, passage count or OCR progress, and
- * an inline two-step remove.
+ * Library.jsx — the documents in the sidebar: one row per document with its
+ * passage count or OCR progress and an inline two-step remove, and adding
+ * more (drop or browse). Clicking a document picks it: on the home page it
+ * comes to the front, in a conversation its cited passage is shown. A row
+ * carries the numbers the answer on screen cites it by.
  *
- * Scans are OCR'd in the background; App polls /docs-loaded while any are
- * processing, so the progress here moves without this component polling.
+ * Scans are OCR'd in the background, and PDFs may be read a second time in
+ * detail; App polls /docs-loaded meanwhile, so the progress here moves without
+ * this component polling.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Upload, X } from 'lucide-react'
+import { FileText, Plus, X } from 'lucide-react'
 import { stagger } from 'animejs'
 import { apiDeleteFile, apiUpload } from '../api.js'
-import { ACCEPT_ATTR, docBadge, docStatus, isAccepted } from '../docs.js'
+import FileName from './FileName.jsx'
+import { ACCEPT_ATTR, docStatus, isAccepted, isBeingReadAgain } from '../docs.js'
 import { go } from '../motion.js'
 
-const ICON = { size: 16, strokeWidth: 1.75, className: 'ico', 'aria-hidden': true }
+const ICON = { size: 19, strokeWidth: 1.8, className: 'ico', 'aria-hidden': true }
 
-function DocRow({ f, confirming, removing, onAskRemove, onCancel, onRemove }) {
-  const badge = docBadge(f)
+function DocRow({ f, picked, cites, confirming, removing, onPick, onAskRemove, onCancel, onRemove }) {
   const status = docStatus(f)
   const busy = f.status === 'processing'
+  const ready = status.tone === 'ok'
+  const again = isBeingReadAgain(f)     // ready, but the row still has progress to show
+  // Short windows hide the line under a ready file; not when it says this.
+  const tell = again || f.reread?.state === 'failed'
   const removeLabel = `${busy ? 'Cancel and remove' : 'Remove'} ${f.filename}`
 
   return (
-    <div className={`doc doc--${status.tone}${removing ? ' doc--removing' : ''}`} aria-busy={busy || removing || undefined}>
-      <span className={`ftype ft-${badge.type}`} aria-hidden="true">{badge.label}</span>
+    <div className={`doc doc--${status.tone}${removing ? ' doc--removing' : ''}${picked ? ' doc--picked' : ''}${tell ? ' doc--tell' : ''}`} aria-busy={busy || removing || undefined}>
+      <FileText {...ICON} />
       <div className="doc-m">
-        <div className="doc-n" title={f.filename}>{f.filename}</div>
+        {/* A scan still being read, or one that failed, has nothing to show. */}
+        {ready && onPick
+          ? <button type="button" className="doc-n" onClick={onPick} aria-current={picked || undefined}><FileName>{f.filename}</FileName></button>
+          : <div className="doc-n"><FileName>{f.filename}</FileName></div>}
         {confirming ? (
           <div className="doc-confirm" role="group" aria-label={`Remove ${f.filename}?`}>
             <span>{busy ? 'Stop OCR and remove?' : 'Remove from library?'}</span>
@@ -35,10 +45,10 @@ function DocRow({ f, confirming, removing, onAskRemove, onCancel, onRemove }) {
           </div>
         ) : (
           <>
-            <div className="doc-s" title={status.tone === 'bad' ? status.text : undefined}>{status.text}</div>
-            {busy && (
+            <div className="doc-s">{status.text}{ready && f.ocr && ', from a scan'}</div>
+            {(busy || again) && (
               <div className={`progress${status.progress == null ? ' progress--wait' : ''}`}
-                role="progressbar" aria-label={`OCR progress for ${f.filename}`}
+                role="progressbar" aria-label={`${again ? 'Detailed reading of' : 'OCR progress for'} ${f.filename}`}
                 aria-valuemin={0} aria-valuemax={100}
                 aria-valuenow={status.progress == null ? undefined : Math.round(status.progress * 100)}>
                 <i style={status.progress == null ? undefined : { width: `${Math.max(4, status.progress * 100)}%` }} />
@@ -48,16 +58,21 @@ function DocRow({ f, confirming, removing, onAskRemove, onCancel, onRemove }) {
         )}
       </div>
       {!confirming && (
-        <button type="button" className="doc-x" onClick={onAskRemove} disabled={removing}
-          aria-label={removeLabel} title={removeLabel}>
-          <X {...ICON} size={14} />
-        </button>
+        <div className="doc-end">
+          {cites.length > 0 && <span className="num"><span className="sr">Cited as </span>{cites.join(', ')}</span>}
+          <button type="button" className="doc-x" onClick={onAskRemove} disabled={removing}
+            aria-label={removeLabel} title={removeLabel}>
+            <X {...ICON} size={17} />
+          </button>
+        </div>
       )}
     </div>
   )
 }
 
-export default function Library({ docsInfo, onDocsChanged, toast, uploadRef }) {
+/** `cited` is { file name: [passage numbers] } for the answer on screen. `loaded`
+ *  is false until the server has answered: an empty list means nothing before that. */
+export default function Library({ docsInfo, loaded = true, onDocsChanged, toast, uploadRef, onPick, pickedId = null, cited = {} }) {
   const { files = [] } = docsInfo
   const [uploads, setUploads] = useState([])          // files being sent: { key, name }
   const [confirming, setConfirming] = useState(null)  // file_id awaiting "Remove?"
@@ -68,7 +83,7 @@ export default function Library({ docsInfo, onDocsChanged, toast, uploadRef }) {
   const seen = useRef(new Set())
   const dragDepth = useRef(0)
 
-  // Lets Home's "Add your first document" open this picker.
+  // Lets Home's "Add documents" open this picker.
   useEffect(() => {
     if (!uploadRef) return undefined
     uploadRef.current = () => inputRef.current?.click()
@@ -131,24 +146,13 @@ export default function Library({ docsInfo, onDocsChanged, toast, uploadRef }) {
 
   return (
     <div className={`lib-wrap${over ? ' over' : ''}`} {...drag}>
-      <button type="button" className={`drop${over ? ' over' : ''}`} onClick={() => inputRef.current?.click()}>
-        <span className="drop-ico"><Upload {...ICON} /></span>
-        <span>
-          <span className="drop-fine">Drop files or <b>browse</b></span>
-          <span className="drop-touch"><b>Add documents</b></span>
-          <small>PDF · DOCX · TXT · MD · CSV · HTML · scans</small>
-        </span>
-      </button>
-      <input ref={inputRef} type="file" multiple accept={ACCEPT_ATTR} hidden
-        onChange={e => { uploadAll(e.target.files); e.target.value = '' }} />
-
       <ul className="lib" ref={listRef} aria-label="Documents">
         {uploads.map(u => (
           <li key={u.key}>
             <div className="doc doc--busy" aria-busy="true">
-              <span className="ftype ft-txt" aria-hidden="true">···</span>
+              <FileText {...ICON} />
               <div className="doc-m">
-                <div className="doc-n" title={u.name}>{u.name}</div>
+                <div className="doc-n"><FileName>{u.name}</FileName></div>
                 <div className="doc-s">Uploading…</div>
                 <div className="progress progress--wait"><i /></div>
               </div>
@@ -158,6 +162,9 @@ export default function Library({ docsInfo, onDocsChanged, toast, uploadRef }) {
         {files.map(f => (
           <li key={f.file_id || f.filename} data-id={f.file_id || f.filename}>
             <DocRow f={f}
+              picked={pickedId === f.file_id}
+              cites={cited[f.filename] || []}
+              onPick={onPick && (() => onPick(f))}
               confirming={confirming === f.file_id}
               removing={removing.has(f.file_id)}
               onAskRemove={() => setConfirming(f.file_id)}
@@ -165,10 +172,17 @@ export default function Library({ docsInfo, onDocsChanged, toast, uploadRef }) {
               onRemove={() => remove(f)} />
           </li>
         ))}
-        {!files.length && !uploads.length && (
+        {loaded && !files.length && !uploads.length && (
           <li className="lib-empty">No documents yet. Add one to start asking questions.</li>
         )}
       </ul>
+
+      <button type="button" className="tool" onClick={() => inputRef.current?.click()}
+        title="PDF, Word, text, Markdown, CSV, HTML or scanned PDF. You can also drop files here.">
+        <Plus {...ICON} />{over ? 'Drop to add' : 'Add documents'}
+      </button>
+      <input ref={inputRef} type="file" multiple accept={ACCEPT_ATTR} hidden
+        onChange={e => { uploadAll(e.target.files); e.target.value = '' }} />
     </div>
   )
 }

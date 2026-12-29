@@ -52,14 +52,15 @@ from agents.decomposer import (
 from agents.state import AgentState
 from agents.root_cause import analyze_failure
 from agents.healer import apply_healing
-from agents.context_optimizer import optimize_context
+from agents.context_optimizer import optimize_context, truncate_words
 from retrieval.search import apply_threshold, balanced_retrieval, hybrid_retrieve
 from retrieval.reranker import rerank
 from agents.router import route
-from agents.worker import SERVICE_UNAVAILABLE_ANSWER, build_prompt, call_groq
-from agents.reflection import reflect, should_force_strong_model
+from agents.worker import SERVICE_UNAVAILABLE_ANSWER, build_prompt, call_groq, is_rate_limited
+from agents.reflection import answered_part, reflect, should_force_strong_model
 from agents.query_rewriter import rewrite_for_retry
 from agents.judge import judge_faithfulness
+from llm.groq_manager import other_model
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -113,9 +114,7 @@ def build_labeled_context(chunks: List[dict]) -> str:
             text = chunk["text"]
             labeled_parts.append(f"[Source: {fname} | Page {page}]\n{text}\n")
 
-    context = "\n".join(labeled_parts)
-    words = context.split()
-    return " ".join(words[:MAX_CONTEXT_TOKENS])
+    return truncate_words("\n".join(labeled_parts), MAX_CONTEXT_TOKENS)
 
 
 # ── Context chunk selection ───────────────────────────────────────────────────
@@ -189,21 +188,15 @@ def _not_found_result(
 
 # ── Single-attempt logic ──────────────────────────────────────────────────────
 
-def _single_attempt(
-    state: AgentState,
-    store,
-    intent: str,
-    force_strong: bool,
-    force_model: Optional[str],
-) -> Optional[Dict]:
+def retrieve_context(current_query: str, store, intent: str, fallback_top_k: int = FINAL_K) -> Optional[Dict]:
     """
-    Run one retrieve → rerank → optimize → generate → reflect cycle.
+    Everything up to the first model call: search, rerank, and build the text
+    the model will read. Separate from _single_attempt() so eval/run_public_eval.py
+    can measure exactly this, without spending any of the daily AI requests.
 
-    Returns None if no results pass the score gate.
-    Returns the full result dict (with "_decision" key) otherwise.
+    Returns None if no results pass the score gate, otherwise a dict with
+    top_chunks, optimized, context, retrieval_latency_ms.
     """
-    current_query = state.active_query()
-
     # 1. Hybrid retrieval (BM25 + dense + RRF)
     t_ret = time.monotonic()
     if intent in ("compare", "meta"):
@@ -223,7 +216,7 @@ def _single_attempt(
     if not filtered:
         # Try pure BM25 as fallback before giving up this attempt
         from retrieval.search import search
-        bm25_only = search(current_query, store, top_k=state.top_k)
+        bm25_only = search(current_query, store, top_k=fallback_top_k)
         filtered = apply_threshold(bm25_only, BM25_THRESHOLD)
         if not filtered:
             return None
@@ -274,24 +267,61 @@ def _single_attempt(
                 ctx  = chunk.get("_context_text", chunk["text"])
                 labeled_parts.append(f"[Source: {fname} | Page {page}]\n{ctx}\n")
         raw_context = "\n".join(labeled_parts)
-        words = raw_context.split()
-        context = " ".join(words[:MAX_CONTEXT_TOKENS])
+        context = truncate_words(raw_context, MAX_CONTEXT_TOKENS)
         print(
             f"  [CONTEXT]  [loop] unique_parents={len(unique_by_parent)} "
-            f"docs={list(doc_counts.keys())} total_words={len(words)}"
+            f"docs={list(doc_counts.keys())} total_words={len(raw_context.split())}"
         )
     else:
         context = ""
 
+    return {
+        "top_chunks": top_chunks, "optimized": optimized, "context": context,
+        "retrieval_latency_ms": retrieval_latency_ms,
+    }
+
+
+def match_strength(top_chunks: List[dict]) -> float:
+    """
+    Best reranker score among the chunks, or minus infinity (so the strong model
+    answers) when the reranker didn't run: the only other score is the fused
+    search score, which says nothing about how good a match is.
+    """
+    return max((c["reranker_score"] for c in top_chunks if "reranker_score" in c), default=float("-inf"))
+
+
+def _single_attempt(
+    state: AgentState,
+    store,
+    intent: str,
+    force_strong: bool,
+    force_model: Optional[str],
+) -> Optional[Dict]:
+    """
+    Run one retrieve → rerank → optimize → generate → reflect cycle.
+
+    Returns None if no results pass the score gate.
+    Returns the full result dict (with "_decision" and "_context" keys) otherwise.
+    """
+    current_query = state.active_query()
+
+    found = retrieve_context(current_query, store, intent, fallback_top_k=state.top_k)
+    if found is None:
+        return None
+    top_chunks, optimized, context = found["top_chunks"], found["optimized"], found["context"]
 
     # 6. Route — respect force_strong and force_model flags
-    top_score = top_chunks[0]["score"] if top_chunks else 0.0
     if force_strong:
         model_id = GROQ_STRONG
     elif force_model:
         model_id = force_model
     else:
-        model_id = route(current_query, top_score)
+        model_id = route(current_query, match_strength(top_chunks))
+    # Each model has its own daily limit: when the routed one is out, the other
+    # answers instead of the user being told that the service is unavailable.
+    may_switch = not force_strong and not force_model
+    if may_switch and is_rate_limited(model_id) and not is_rate_limited(other_model(model_id)):
+        model_id = other_model(model_id)
 
     # 7. Generate — pass prompt_mode from state and files_summary
     files_summary = store.get_files_summary() if hasattr(store, "get_files_summary") else ""
@@ -303,6 +333,12 @@ def _single_attempt(
         files_summary=files_summary,
     )
     answer = call_groq(model_id, prompt, current_query)
+    if (
+        may_switch and answer == SERVICE_UNAVAILABLE_ANSWER
+        and is_rate_limited(model_id) and not is_rate_limited(other_model(model_id))
+    ):
+        model_id = other_model(model_id)
+        answer = call_groq(model_id, prompt, current_query)
 
     # Collect reranker scores for observability
     reranker_scores = [
@@ -323,11 +359,12 @@ def _single_attempt(
         "confidence":           decision.get("confidence", 0.5),
         "search_queries":       [],              # filled by caller
         "failure_type":         decision.get("failure_type", "UNKNOWN"),
-        "retrieval_latency_ms": retrieval_latency_ms,
+        "retrieval_latency_ms": found["retrieval_latency_ms"],
         "reranker_scores":      reranker_scores,
         "tokens_used":          len(answer.split()) * 4 // 3,  # rough estimate
         # Internal
         "_decision":            decision,
+        "_context":             context,
     }
 
 
@@ -370,6 +407,7 @@ def _merge_sub_results(sub_results: List[tuple]) -> Dict:
 
     max_attempts = 0
     any_reflected = False
+    unverified = False
     total_retrieval_ms = 0
     total_tokens = 0
     min_confidence = 1.0
@@ -392,6 +430,11 @@ def _merge_sub_results(sub_results: List[tuple]) -> Dict:
         if model not in models_used:
             models_used.append(model)
         failure_types.append(result.get("failure_type", "UNKNOWN"))
+        # A part the documents don't cover failed no check: refusing it was
+        # right. failure_type can't say so, it is RETRIEVAL_FAILURE either way.
+        reason = result.get("reflection_reason", "")
+        refused = result["answer"].strip() == _NOT_FOUND_ANSWER or reason == "dependency_unresolved"
+        unverified = unverified or not (refused or reason == "passed_all_checks")
         healing_actions.append(result.get("healing_action", "NONE"))
 
         max_attempts = max(max_attempts, result.get("attempts", 1))
@@ -411,7 +454,7 @@ def _merge_sub_results(sub_results: List[tuple]) -> Dict:
         "model_used":           "+".join(models_used) if models_used else "none",
         "attempts":             max_attempts,
         "reflected":            any_reflected,
-        "reflection_reason":    f"decomposed_{len(sub_results)}_subquestions",
+        "reflection_reason":    f"decomposed_{len(sub_results)}_subquestions" + ("_unverified" if unverified else ""),
         "confidence":           round(min_confidence, 3),
         "search_queries":       all_search_queries,
         "failure_type":         distinct_failures[0] if distinct_failures else "UNKNOWN",
@@ -469,8 +512,9 @@ def _run_decomposed(
         not be answered, the step is SKIPPED with an explicit reason instead
         of retrieving for a question that still has an unresolved reference
         — and that skip propagates down the rest of the chain.
-      * A loose pronoun ("their", "it") with no placeholder — anchored to
-        the previous answer as before (anchor_to_prior_answer).
+      * A looser reference ("their", "that contract") with no placeholder —
+        anchored to the question it points at and its answer, if it has one
+        (anchor_to_prior_answer).
 
     The merged result's per-question header shows user-facing text, not the
     internal retrieval query: original wording for plain/anchored steps, the
@@ -478,9 +522,8 @@ def _run_decomposed(
     answer to step N" if the rewrite fell back to pasting answers in).
     """
     sub_results = []
-    prior_answer = ""
-    answers: Dict[int, str] = {}      # 1-based step -> its answer
-    questions: Dict[int, str] = {}    # 1-based step -> resolved question text
+    answers: Dict[int, str] = {}      # 1-based step -> its answer, if it found one
+    questions: Dict[int, str] = {}    # 1-based step -> its question as run, if it ran
     unanswered: set = set()           # 1-based steps with no usable answer
 
     for step, sub_query in enumerate(sub_queries, start=1):
@@ -503,8 +546,6 @@ def _run_decomposed(
             )
             unanswered.add(step)
             sub_results.append((header, result))
-            questions[step] = header
-            prior_answer = ""
             continue
 
         if deps:
@@ -512,7 +553,7 @@ def _run_decomposed(
             header = step_heading(sub_query, resolved_query, answers)
             print(f"  [DECOMPOSE]  [loop] Step {step} resolved: {resolved_query!r}")
         else:
-            resolved_query = anchor_to_prior_answer(sub_query, prior_answer)
+            resolved_query = anchor_to_prior_answer(sub_query, questions, answers)
 
         result = run_reflection_loop(resolved_query, store, intent, force_model, _allow_decompose=False)
         if _is_provider_unavailable(result.get("answer", "")):
@@ -522,11 +563,11 @@ def _run_decomposed(
         sub_results.append((header, result))
 
         answer = result.get("answer", "")
-        answers[step] = answer
-        questions[step] = resolved_query if deps else sub_query
+        questions[step] = resolved_query
         if not answer or answer.strip() == _NOT_FOUND_ANSWER:
             unanswered.add(step)
-        prior_answer = answer
+        else:
+            answers[step] = answer
 
     return _merge_sub_results(sub_results)
 
@@ -626,6 +667,7 @@ def run_reflection_loop(
             best_result = result
 
             decision: Dict = result.pop("_decision")
+            context_read: str = result.pop("_context", "")
 
             # ── "Not found" despite strong retrieval: second look, strong model ─
             if (
@@ -663,17 +705,29 @@ def run_reflection_loop(
                     and JUDGE_CONFIDENCE_THRESHOLD > 0.0
                     and confidence < JUDGE_CONFIDENCE_THRESHOLD
                 ):
-                    verdict = judge_faithfulness(state.active_query(), result["answer"], result["chunks"])
+                    # Only the claims: "X is not found" has nothing in the context to
+                    # support it, so the judge would fail a good partial answer.
+                    verdict = judge_faithfulness(
+                        state.active_query(), answered_part(result["answer"]),
+                        context_read, result["model_used"],
+                    )
                     if not verdict["faithful"]:
                         print(f"  [JUDGE]  [loop] Judge flagged unfaithful — escalating to healing")
                         state.failure_type   = "HALLUCINATION"
                         state.failure_reason = verdict["reason"]
                         state.answer         = result["answer"]
+                        # If the retry crashes, this answer is what gets returned,
+                        # and it must not still say "passed_all_checks".
+                        result["reflection_reason"] = verdict["reason"]
+                        result["failure_type"]      = "HALLUCINATION"
+                        result["confidence"]        = 0.0
                         action = analyze_failure(state)
                         apply_healing(state, action)
                         state.last_healing_action = action
-                        if action == "STRICT_PROMPT" and should_force_strong_model(decision, result["model_used"]):
-                            force_strong = True
+                        # should_force_strong_model() reads the decision, which was
+                        # "accept" here: it was the judge that said no. Without this
+                        # the fast model would be asked to try again.
+                        force_strong = True
                         continue
                 # Store successful result in semantic cache
                 best_result["healing_action"] = state.last_healing_action
@@ -688,6 +742,10 @@ def run_reflection_loop(
             state.failure_type   = decision.get("failure_type", "UNKNOWN")
             state.failure_reason = decision.get("reason", "")
             state.answer         = result["answer"]
+            if decision["valid"]:
+                # Passed the checks but fell below the confidence floor: not
+                # accepted, so not reported as passed if the retry crashes.
+                result["reflection_reason"] = "low_confidence"
 
             action = analyze_failure(state)
             apply_healing(state, action)
@@ -715,8 +773,10 @@ def run_reflection_loop(
     except Exception as exc:
         print(f"  [ERR]  [loop] Unexpected error: {exc}")
         if best_result:
+            # Not cached: this is the last attempt's answer, usually one the
+            # checks had just rejected, and caching it would repeat it to
+            # everyone who asks the same thing.
             best_result["healing_action"] = state.last_healing_action
-            semantic_cache.store(query, best_result)
             return best_result
 
     result = _not_found_result(

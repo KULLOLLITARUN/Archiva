@@ -54,3 +54,35 @@ def test_unmatchable_citation_keeps_all_sources():
 
 def test_no_answer_argument_keeps_old_behaviour():
     assert len(main._build_sources(CHUNKS)) == len(CHUNKS)
+
+
+# ── One source per section, showing the part that proves the answer ───────────
+
+def _piece(section_id, text, section, page=1, score=0.5):
+    """A chunk as the loop returns it: the piece search found, and the whole
+    section the model was shown (agents/loop.py "Parent-context expansion")."""
+    return {"text": text, "_context_text": section, "score": score,
+            "metadata": {"filename": "terms.docx", "page": page, "parent_id": section_id, "parent_text": section}}
+
+
+SECTION = "Terms of supply for the coming year.\n" * 20 + "The deposit is 1,250 euros and is due on 3 May 2027."
+
+
+def test_source_shows_the_fact_from_elsewhere_in_the_section():
+    # The model reads the whole section; the piece search found is only a part
+    # of it, and the panel used to show that piece's first 200 characters.
+    sources = main._build_sources([_piece("s1", SECTION[:700], SECTION)], "It is 1,250 euros. [Source: terms.docx, page 1]")
+    assert "1,250 euros" not in SECTION[:700]
+    assert "1,250 euros" in sources[0]["text"]
+
+
+def test_pieces_of_one_section_are_one_source():
+    chunks = [_piece("s1", "a", SECTION, score=0.9), _piece("s1", "b", SECTION, score=0.4), _piece("s2", "c", "Other section.", score=0.3)]
+    sources = main._build_sources(chunks, "x [Source: terms.docx, page 1]")
+    assert [s["score"] for s in sources] == [0.9, 0.3]
+    assert sources[1]["text"] == "Other section."
+
+
+def test_chunks_without_a_section_are_all_kept():
+    chunks = [_chunk("old.txt"), _chunk("old.txt")]
+    assert len(main._build_sources(chunks, "x [Source: old.txt, page 1]")) == 2

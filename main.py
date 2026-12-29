@@ -46,7 +46,7 @@ from retrieval.warmup import warm_up_models
 from ingestion.parser import parse_file, SUPPORTED_EXTENSIONS, compute_hash
 from ingestion.chunker import chunk_document
 from ingestion.reingest import save_uploaded_file, refresh_all_from_disk
-from ingestion import ocr_jobs
+from ingestion import docling_jobs, ocr_jobs
 from chatbot.memory import ConversationMemory, make_memory
 from cache.semantic_cache import semantic_cache
 from chatbot.export import to_markdown, to_pdf
@@ -56,6 +56,7 @@ from chatbot.intent import detect_intent
 from agents.safety import safety_check
 from agents.worker import call_groq
 from agents.validator import validate
+from agents.evidence import supporting_excerpt
 from agents.loop import run_reflection_loop, build_labeled_context
 from monitor.logger import log_pipeline, get_stats
 
@@ -79,6 +80,12 @@ _suggestions_cache: dict = {"fingerprint": None, "result": None}
 
 def _suggestions_fingerprint() -> str:
     return ",".join(sorted(store.files.keys()))
+
+
+def _continue_background_jobs() -> None:
+    """Take over OCR jobs whose owner died, and start the next PDF waiting for Docling."""
+    ocr_jobs.resume_interrupted(store)
+    docling_jobs.start_next(store)
 
 
 @asynccontextmanager
@@ -108,18 +115,19 @@ async def lifespan(app: FastAPI):
         print(f"[Warn] Could not load store from Postgres ({e}). Starting empty.")
 
     # Multi-process: keep this worker's in-memory store in step with Postgres.
-    # Each tick also lets this worker take over OCR jobs whose owner died.
+    # Each tick also lets this worker pick up background jobs nobody is doing.
     synchronizer.attach(
         store, loaded_version,
         on_change=semantic_cache.clear,   # cached answers may cite changed documents
-        on_tick=lambda: ocr_jobs.resume_interrupted(store),
+        on_tick=_continue_background_jobs,
     )
 
-    # Finish OCR jobs a previous run was killed in the middle of.
+    # Finish the background jobs a previous run was killed in the middle of.
+    docling_jobs.allow_starting()
     try:
-        ocr_jobs.resume_interrupted(store)
+        _continue_background_jobs()
     except Exception as e:
-        print(f"[Warn] Could not resume OCR jobs ({e}).")
+        print(f"[Warn] Could not resume background jobs ({e}).")
 
     memory = make_memory()
 
@@ -135,6 +143,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        docling_jobs.stop()
         if sync_task is not None:
             sync_task.cancel()
             try:
@@ -190,15 +199,29 @@ def _cited_chunks(answer: str, chunks: list) -> list:
 
 
 def _build_sources(chunks: list, answer: str = "") -> list:
-    return [
-        {
+    """
+    One source per section the model read, with the part of it that contains
+    what the answer states (see agents/evidence.py).
+
+    Search can find several pieces of the same section. The model was given
+    that section once (agents/loop.py _select_context_chunks), so it is one
+    source here too, not the same passage listed twice.
+    """
+    sources, seen = [], set()
+    for c in _cited_chunks(answer, chunks):
+        section_id = c["metadata"].get("parent_id")
+        if section_id and section_id in seen:
+            continue
+        seen.add(section_id)
+        sources.append({
             "filename": c["metadata"]["filename"],
             "page":     c["metadata"]["page"],
-            "text":     c["text"][:200],
+            # _context_text is what the model was shown, which is also what
+            # reflection.py and validator.py check the answer against.
+            "text":     supporting_excerpt(c.get("_context_text") or c["text"], answer, c["text"]),
             "score":    round(c["score"], 4),
-        }
-        for c in _cited_chunks(answer, chunks)
-    ]
+        })
+    return sources
 
 
 def _sample_for_suggestions(all_chunks: list, total: int = 30) -> list:
@@ -576,6 +599,9 @@ async def upload_file(
     # in-memory/in-store even if this write fails.
     try:
         save_uploaded_file(content, file_id, file_type, UPLOADED_DOCS_DIR)
+        # Searchable from here on. Docling reads the saved copy again later.
+        if ext == ".pdf" and docling_jobs.ready():
+            store.files[file_id]["reread"] = "waiting"
     except Exception as exc:
         print(f"[WARN] Failed to persist uploaded file {filename!r} for reingestion: {exc}")
 
@@ -585,6 +611,11 @@ async def upload_file(
         return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
                               status="error",
                               message=f"Indexed but failed to persist to database: {exc}")
+
+    try:
+        docling_jobs.start_next(store)
+    except Exception as exc:      # the next sync tick tries again
+        print(f"[WARN] Could not start the second reading of {filename!r}: {exc}")
 
     return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
                           status="ok", message=f"Successfully indexed {len(chunks)} chunks.")
@@ -671,6 +702,8 @@ async def docs_loaded() -> DocsLoadedResponse:
                 "uploaded_at": f["uploaded_at"],
                 "status":      "ready",
                 "ocr":         f.get("ocr", False),   # read from a scan
+                "preview":     f.get("preview", ""),  # its first lines
+                "reread":      docling_jobs.public_state(f),   # second reading by Docling, or null
             }
             for f in store_files if f.get("status") == "active"
         ]
@@ -887,25 +920,30 @@ async def get_suggestions(request: Request) -> dict:
         from retrieval.search import hybrid_retrieve
         from retrieval.reranker import rerank as _rerank
 
-        def _prompt_is_answerable(question: str) -> bool:
+        def _best_match(question: str) -> tuple[bool, str | None]:
+            """(answerable, file name of the best passage - None when not known)."""
             try:
                 candidates = hybrid_retrieve(question, store, top_k=SUGGESTION_CE_TOP_N)
                 if not candidates:
-                    return False
+                    return False, None
                 ranked = _rerank(candidates, query=question, final_k=SUGGESTION_CE_TOP_N)
                 if not ranked:
-                    return False
+                    return False, None
                 best_score = ranked[0].get("reranker_score", ranked[0].get("score", -99.0))
-                return best_score >= SUGGESTION_MIN_SCORE
+                return best_score >= SUGGESTION_MIN_SCORE, ranked[0].get("metadata", {}).get("filename")
             except Exception:
-                return True   # fail open — keep the prompt if check errors
+                return True, None   # fail open — keep the prompt if check errors
 
         def _validate_topics() -> list:
             validated = []
             for topic in clean:
-                good_prompts = [p for p in topic["prompts"] if _prompt_is_answerable(p)]
-                if good_prompts:
-                    validated.append({**topic, "prompts": good_prompts})
+                matches = [(p, *_best_match(p)) for p in topic["prompts"]]
+                kept = [(p, filename) for p, answerable, filename in matches if answerable]
+                if kept:
+                    # "files" runs parallel to "prompts": the UI shows which
+                    # document each question is about.
+                    validated.append({**topic, "prompts": [p for p, _ in kept],
+                                      "files": [filename for _, filename in kept]})
             return validated
 
         validated = await event_loop.run_in_executor(None, _validate_topics)

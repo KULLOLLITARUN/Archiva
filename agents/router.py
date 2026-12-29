@@ -1,4 +1,4 @@
-from config import GROQ_FAST, GROQ_STRONG, COMPLEX_KEYWORDS, ROUTER_LONG_QUERY
+from config import COMPLEX_KEYWORDS, GROQ_FAST, GROQ_STRONG, ROUTER_FAST_MIN_SCORE, ROUTER_LONG_QUERY
 
 
 def route(query: str, top_score: float) -> str:
@@ -6,12 +6,14 @@ def route(query: str, top_score: float) -> str:
     Deterministic router — NO LLM, NO Qwen. (RULE 21)
     Returns the model ID to use for this request.
 
-    Fix #1: Changed threshold from 1.0 to 3.0.
-    BM25 scores are unbounded (not capped at 1.0), so the old threshold
-    of < 1.0 routed almost every query to the expensive GROQ_STRONG model,
-    making GROQ_FAST practically unreachable.
-    New rule: score < 3.0 → weak match → use strong model.
-              score >= 3.0 → good keyword overlap → fast model is sufficient.
+    top_score is the best reranker (cross-encoder) score of the passages found:
+      below ROUTER_FAST_MIN_SCORE  weak match  -> strong model
+      at or above it               good match  -> fast model is enough
+
+    It must be the reranker's score. The fused search score never exceeds
+    about 0.03, so comparing that one sent every question to the strong model.
+    Groq limits each model separately (100 requests a day on the free plan),
+    so the strong model ran out while the fast one was never used.
     """
     q = query.lower()
 
@@ -21,8 +23,7 @@ def route(query: str, top_score: float) -> str:
     if len(query.split()) > ROUTER_LONG_QUERY:
         return GROQ_STRONG
 
-    # Fix #1: BM25 threshold raised from 1.0 to 3.0 so GROQ_FAST is reachable
-    if top_score < 3.0:
+    if top_score < ROUTER_FAST_MIN_SCORE:
         return GROQ_STRONG
 
     return GROQ_FAST

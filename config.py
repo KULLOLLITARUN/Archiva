@@ -144,6 +144,18 @@ OCR_MIN_LINE_CONFIDENCE = float(os.getenv("OCR_MIN_LINE_CONFIDENCE", 0.6))
 # long without renewing (crash, hang) another worker may take the job over.
 OCR_LEASE_SECONDS       = float(os.getenv("OCR_LEASE_SECONDS", 120))
 
+# ── Docling (better reading of PDF tables and headings) ───────────────────────
+# Off unless DOCLING_DIR names the folder setup_docling.py filled. A PDF is
+# searchable at once from the quick parser; Docling then reads it again as a
+# background job (ingestion/docling_jobs.py), about 5 seconds a page, and its
+# passages replace the quick ones when it is done.
+DOCLING_DIR       = os.getenv("DOCLING_DIR", "").strip()
+# Pages after this one keep the quick reading.
+DOCLING_MAX_PAGES = int(os.getenv("DOCLING_MAX_PAGES", 200))
+# Docling is stopped if no page finishes for this long. Loading its models
+# comes before the first page and took up to 45 s on a laptop.
+DOCLING_STALL_SECONDS = float(os.getenv("DOCLING_STALL_SECONDS", 300))
+
 # ── Multi-process operation ────────────────────────────────────────────────────
 # Each worker process keeps its own in-memory copy of the document store.
 # Every STORE_SYNC_INTERVAL_S seconds it compares Postgres's store_version
@@ -183,6 +195,8 @@ MAX_CONTEXT_TOKENS = 6000
 # Cosine similarity threshold for a query to be considered a cache hit.
 # 0.97+ required to avoid false hits on structurally similar but topically
 # different queries (e.g. "give summary of linkedin" vs "give summary of roadmap").
+# Necessary but not sufficient: "invoice 1042" vs "invoice 1043" scores 0.98, so
+# the cache also requires the same key words (cache/semantic_cache.py).
 SEMANTIC_CACHE_THRESHOLD = float(os.getenv("SEMANTIC_CACHE_THRESHOLD", 0.97))
 # Maximum number of (query, result) pairs to keep in memory.
 SEMANTIC_CACHE_MAX_SIZE  = int(os.getenv("SEMANTIC_CACHE_MAX_SIZE", 200))
@@ -197,6 +211,15 @@ SUGGESTION_CE_TOP_N   = int(os.getenv("SUGGESTION_CE_TOP_N", 5))
 # ── Router ────────────────────────────────────────────────────────────────────
 
 ROUTER_LONG_QUERY = 20
+
+# Best reranker score needed before the fast model may write the answer.
+# Measured on eval/public_cases.json, December 2026: questions in everyday words
+# score far lower than ones that reuse the document's wording (median about -1
+# against 6), so 3.0 still sent 59 of 68 to the strong model. The fast model
+# gave the right facts for all 16 answerable questions tried between -4 and 3,
+# so -2 keeps a margin and shares the work between the two daily limits.
+# Set very high (e.g. 999) to always use the strong model.
+ROUTER_FAST_MIN_SCORE = float(os.getenv("ROUTER_FAST_MIN_SCORE", -2.0))
 
 # ── Memory persistence ────────────────────────────────────────────────────────
 

@@ -17,9 +17,9 @@ import threading
 import time
 from typing import List, Optional
 
-from groq import Groq
+from groq import Groq, RateLimitError
 
-from config import GROQ_API_KEYS, GROQ_REQUEST_TIMEOUT_S
+from config import GROQ_API_KEYS, GROQ_FAST, GROQ_REQUEST_TIMEOUT_S, GROQ_STRONG
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -58,6 +58,36 @@ def light_completion_params(model: str, max_tokens: int) -> dict:
         # the thinking entirely, so the small budget is all visible reply.
         return {"max_tokens": max_tokens, "extra_body": {"reasoning_effort": "none"}}
     return {"max_tokens": max_tokens}
+
+
+def other_model(model: str) -> str:
+    """The model to ask when *model* is out of requests: Groq limits each one separately."""
+    return GROQ_FAST if model == GROQ_STRONG else GROQ_STRONG
+
+
+def light_completion(client, model: str, messages: List[dict], temperature: float, max_tokens: int):
+    """
+    A short-output chat completion that asks the other model if *model* is
+    rate-limited.
+
+    The helpers using this (planner, query rewriter, judge) carry on without a
+    reply when the call fails, so a limit silently cost quality: with the fast
+    model at its 10 requests a minute, a two-step question was not split and
+    was answered "Not found".
+    """
+    def ask(name: str):
+        return client.chat.completions.create(
+            model=name, messages=messages, temperature=temperature,
+            **light_completion_params(name, max_tokens),
+        )
+
+    try:
+        return ask(model)
+    except RateLimitError:
+        if other_model(model) == model:      # both settings name the same model
+            raise
+        print(f"  [INFO]  [groq_manager] {model} is rate-limited, asking {other_model(model)} instead")
+        return ask(other_model(model))
 
 
 # ── Rate-limit retry hint ─────────────────────────────────────────────────────
