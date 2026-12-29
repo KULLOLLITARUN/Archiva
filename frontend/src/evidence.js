@@ -323,7 +323,8 @@ const STOP = new Set(('the a an and or of to in on for is are was were be been b
   'source page document').split(' '))
 
 const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}@._'-]*[\p{L}\p{N}]|[\p{L}\p{N}]/gu
-const norm = w => w.toLowerCase().replace(/[.,]/g, '')
+// "U.S." is "US", but the point in a number counts: 2.5 is not 25.
+const norm = w => w.toLowerCase().replace(/(?<!\d)\.|\.(?!\d)/g, '')
 // Models write "Build-Clone-1" with look-alike hyphens, spaces and quotes, which
 // the document doesn't. One character for one, so positions still fit the text.
 const plain = t => t.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u00a0\u2002-\u200a\u202f\u3000]/g, ' ').replace(/\u2019/g, "'")
