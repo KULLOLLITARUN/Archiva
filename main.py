@@ -353,7 +353,7 @@ async def chat(
     top_chunks = loop_result["chunks"]
     model_id   = loop_result["model_used"]
 
-    validation = validate(answer, top_chunks)
+    validation = validate(answer, top_chunks, query)
     flagged    = validation["flagged"]
     sources    = [SourceRef(**s) for s in _build_sources(top_chunks, answer)]
 
@@ -452,7 +452,7 @@ async def chat_stream(
 
         # ── Final metadata frame ───────────────────────────────────────────
         elapsed     = int((time.time() - t_start) * 1000)
-        validation  = validate(answer, top_chunks)
+        validation  = validate(answer, top_chunks, query)
         source_refs = [SourceRef(**s) for s in sources]
         # See /chat above: store the original query, not the rewritten one,
         # so anchors don't compound turn over turn.

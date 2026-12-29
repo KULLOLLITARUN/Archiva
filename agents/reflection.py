@@ -288,7 +288,19 @@ def _isclose_to_any(value: float, candidates: Set[float]) -> bool:
     return any(math.isclose(value, c, rel_tol=1e-9, abs_tol=1e-6) for c in candidates)
 
 
-def _numbers_are_grounded(answer: str, chunk_text: str) -> bool:
+def without_restated(ungrounded: Set[str], stated: Set[str], asked: Set[str]) -> Set[str]:
+    """
+    *ungrounded* without the numbers the answer only repeats from the question.
+
+    "For a car worth $71,000 the amount is $256" was refused as made up: the
+    table has a row for 70,000 to 72,000, and $71,000 came from the question.
+    Allowed only beside a number that is new and grounded. An answer with none,
+    such as "Yes, the fee is $500", states the asker's number as a fact.
+    """
+    return ungrounded - asked if stated - asked - ungrounded else ungrounded
+
+
+def _numbers_are_grounded(answer: str, chunk_text: str, question: str = "") -> bool:
     """
     Check that every number in *answer* is grounded: either it appears
     verbatim in *chunk_text*, or it's exactly explainable as the sum of a
@@ -304,7 +316,11 @@ def _numbers_are_grounded(answer: str, chunk_text: str) -> bool:
     normalized_answer = _normalize_number_text(strip_structural_numbers(answer))
     normalized_chunk  = _normalize_number_text(chunk_text)
 
-    ungrounded = [n for n in _extract_numbers(normalized_answer) if n not in normalized_chunk]
+    stated     = set(_extract_numbers(normalized_answer))
+    ungrounded = without_restated(
+        {n for n in stated if n not in normalized_chunk}, stated,
+        set(_extract_numbers(_normalize_number_text(question))),
+    )
     if not ungrounded:
         return True
 
@@ -491,10 +507,14 @@ def reflect(
     chunks: List[dict],
     attempt: int,
     model_used: str,
+    question: str = "",
 ) -> Dict:
     """
     Evaluate answer quality against retrieved chunks.
     Pure Python — no LLM calls. Fast and deterministic.
+
+    question: what the user asked, when *query* is a rewrite of it. Only the
+    user's own numbers may be repeated, not one a rewrite brought in.
 
     Returns:
         {
@@ -542,7 +562,7 @@ def reflect(
         return _decision("retry_model", "low_overlap_retry_model", 0.0, attempt)
 
     # ── Check 5: Hallucinated numbers ─────────────────────────────────────────
-    if not _numbers_are_grounded(claims, chunk_text):
+    if not _numbers_are_grounded(claims, chunk_text, question or query):
         if model_used != GROQ_STRONG:
             return _decision("retry_model", "ungrounded_numbers", 0.0, attempt)
         return _decision("refuse", "ungrounded_numbers_strong_model_failed", 0.0, attempt)

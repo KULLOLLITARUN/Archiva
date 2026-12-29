@@ -497,3 +497,39 @@ def test_a_made_up_figure_is_still_rejected():
               "25-40 minutes and the VM starts automatically. [Source: Azure_VM_Plan_v2.docx | Page 4]")
     decision = reflect("How long does deployment take?", answer, _PARENT_CHUNKS, attempt=0, model_used=WEAK_MODEL)
     assert decision["reason"] == "ungrounded_numbers"
+
+
+# ── A number repeated from the question isn't made up ─────────────────────────
+
+_LEASE = "First Leased in 2023. Over | Not over | 3rd | 4th\n70,000 | 72,000 | 212 | 256"
+_LEASE_QUESTION = "What is the fourth year amount for a car worth $71,000?"
+
+
+def _lease_reason(answer, question=_LEASE_QUESTION, rewritten=None):
+    return reflect(rewritten or question, answer, [{"text": _LEASE}], 0, "openai/gpt-oss-120b", question)["reason"]
+
+
+def test_an_answer_may_repeat_a_number_from_the_question():
+    answer = "For a car worth $71,000, first leased in 2023, the 4th year amount is $256."
+    assert _lease_reason(answer) == "passed_all_checks"
+    assert not validate(answer, [{"text": _LEASE}], _LEASE_QUESTION)["flagged"]
+
+
+def test_a_made_up_number_beside_it_is_still_refused():
+    answer = "For a car worth $71,000, first leased in 2023, the 4th year amount is $999."
+    assert _lease_reason(answer) == "ungrounded_numbers_strong_model_failed"
+    assert validate(answer, [{"text": _LEASE}], _LEASE_QUESTION)["flagged"]
+    # ... and one real number doesn't excuse a made-up one.
+    assert _lease_reason("The 3rd year amount is $212 and the 4th is $999, first leased in 2023.").startswith("ungrounded")
+
+
+def test_the_askers_own_number_is_not_confirmed_as_a_fact():
+    question = "Is the fourth year amount for a car first leased in 2023 $500?"
+    answer = "Yes, the fourth year amount for a car first leased in 2023 is $500."
+    assert _lease_reason(answer, question).startswith("ungrounded")
+    assert validate(answer, [{"text": _LEASE}], question)["flagged"]
+
+
+def test_a_number_only_a_rewritten_query_has_is_not_the_users():
+    answer = "For a car worth $75,500, first leased in 2023, the 4th year amount is $256."
+    assert _lease_reason(answer, rewritten="lease amount car $75,500").startswith("ungrounded")

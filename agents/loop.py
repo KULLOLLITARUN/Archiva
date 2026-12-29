@@ -347,7 +347,7 @@ def _single_attempt(
     ]
 
     # 8. Reflect — now returns failure_type + valid
-    decision = reflect(current_query, answer, optimized, state.attempt, model_id)
+    decision = reflect(current_query, answer, optimized, state.attempt, model_id, state.original_query)
 
     return {
         "answer":               answer,

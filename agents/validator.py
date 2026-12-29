@@ -14,7 +14,7 @@ import re
 from typing import Dict, List
 
 from agents.reflection import (
-    CITATION_RE, NOT_FOUND_RE, _filter_stopwords, answered_part, strip_structural_numbers,
+    CITATION_RE, NOT_FOUND_RE, _filter_stopwords, answered_part, strip_structural_numbers, without_restated,
 )
 
 # Matches standalone numbers, percentages, dates, and version numbers
@@ -36,7 +36,7 @@ def _extract_numbers(text: str) -> set:
     return set(_NUMBER_RE.findall(text.lower()))
 
 
-def validate(answer: str, chunks: List[dict]) -> Dict:
+def validate(answer: str, chunks: List[dict], question: str = "") -> Dict:
     """
     Post-response validator — NO LLM.
     Uses stopword-filtered word overlap to detect hallucination risk.
@@ -84,7 +84,7 @@ def validate(answer: str, chunks: List[dict]) -> Dict:
     # List ordinals and step/section labels aren't facts (see reflection.py).
     answer_numbers = _extract_numbers(strip_structural_numbers(claims))
     chunk_numbers  = _extract_numbers(all_chunk_text)
-    ungrounded     = answer_numbers - chunk_numbers
+    ungrounded     = without_restated(answer_numbers - chunk_numbers, answer_numbers, _extract_numbers(question))
     if ungrounded:
         flagged = True
         reason  = reason + "|ungrounded_numbers" if reason != "ok" else "ungrounded_numbers"
