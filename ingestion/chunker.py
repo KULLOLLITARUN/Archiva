@@ -333,7 +333,6 @@ def _build_children(
     child_start_index: int,
     row_aware: bool = False,
     id_prefix: str = "",
-    title: str = "",
 ) -> List[Dict]:
     """
     Slice a parent chunk into child chunks ≤ CHILD_CHUNK_SIZE tokens.
@@ -347,8 +346,6 @@ def _build_children(
     whole thing joinable back to one row-per-line block" goal either way.
 
     id_prefix: see chunk_log()'s docstring for why this exists.
-
-    title: the first line of the parent, repeated at the start of every child.
     """
     parent_text = parent["text"]
     parent_id   = parent["parent_id"]
@@ -356,8 +353,6 @@ def _build_children(
 
     if row_aware:
         lines = [l.strip() for l in parent_text.splitlines() if l.strip()]
-        if title:
-            lines = lines[1:]
         child_joiner = "\n"
         section = f"Page {page_num} | Table"
     else:
@@ -375,7 +370,7 @@ def _build_children(
     child_index = child_start_index
 
     def _flush_child(lines_list: List[str], idx: int) -> Dict:
-        body = child_joiner.join([title, *lines_list] if title else lines_list)
+        body = child_joiner.join(lines_list)
         cid = f"{file_id}_p{page_num}{id_prefix}_c{idx}"
         return {
             "chunk_id": cid,
@@ -426,7 +421,6 @@ def chunk_page(
     user_id: str = "",
     id_prefix: str = "",
     kind: str = "",
-    title: str = "",
 ) -> List[Dict]:
     """
     Chunk a single page into parent-child pairs.
@@ -453,9 +447,6 @@ def chunk_page(
     kind: "table" or "text" when the reader knows which it is (Docling does),
     so it isn't guessed from the shape. The guess fails on a value like
     "$12,200".
-
-    title: what a table is called, in one line. Every parent and child starts
-    with it: rows from the middle of a long table don't say what they are.
     """
     uploaded_at = datetime.now(timezone.utc).isoformat()
 
@@ -473,14 +464,11 @@ def chunk_page(
     parents  = _build_parents(paragraphs, page_num, file_id, id_prefix)
     children: List[Dict] = []
     child_counter = 0
-    if title:
-        for parent in parents:
-            parent["text"] = f"{title}\n{parent['text']}"
 
     for parent in parents:
         parent_children = _build_children(
             parent, file_id, filename, file_type, uploaded_at, user_id, child_counter,
-            row_aware=is_table, id_prefix=id_prefix, title=title,
+            row_aware=is_table, id_prefix=id_prefix,
         )
         children.extend(parent_children)
         child_counter += len(parent_children)
@@ -532,7 +520,6 @@ def chunk_document(
             user_id=user_id,
             id_prefix=id_prefix,
             kind=page.get("kind", ""),
-            title=page.get("title", ""),
         )
 
         for chunk in page_chunks:

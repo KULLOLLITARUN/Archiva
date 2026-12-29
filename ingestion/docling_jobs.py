@@ -55,6 +55,9 @@ from ingestion.reingest import persisted_path
 # five, mostly charts and forms, had 0.42 to 0.87 and did miss text.
 MIN_KEPT_SHARE = 0.9
 
+# Under the 1,600 characters from which chunker.split_into_paragraphs() divides a block.
+TABLE_BLOCK_CHARS = 1500
+
 _READER = Path(__file__).with_name("docling_reader.py")
 _WORD_CHARS = re.compile(r"[^\W_]+")
 
@@ -155,12 +158,44 @@ def read_with_docling(path: str, max_pages: int, on_progress: Callable[[int, int
 def _characters(entries: List[Dict]) -> Counter:
     # Letters and digits only: PDF text breaks and joins words differently from
     # one reader to the next ("reim-\nbursement"), but not the letters in them.
-    return Counter("".join(_WORD_CHARS.findall(" ".join(e.get("title", "") + " " + e["text"] for e in entries))).lower())
+    return Counter("".join(_WORD_CHARS.findall(" ".join(" ".join((e.get("title", ""), e.get("columns", ""), e["text"])) for e in entries))).lower())
+
+
+def _table_blocks(table: Dict) -> List[str]:
+    """
+    A table as blocks of rows, each starting with the table's name and column
+    names. The chunker never divides a block this size, so rows from the middle
+    of a long table still say what they are.
+    """
+    top = "\n".join(line for line in (table.get("title"), table.get("columns")) if line)
+    blocks, rows, size = [], [], len(top)
+    for row in table["text"].split("\n"):
+        if rows and size + len(row) + 1 > TABLE_BLOCK_CHARS:
+            blocks.append("\n".join([top, *rows] if top else rows))
+            rows, size = [], len(top)
+        rows.append(row)
+        size += len(row) + 1
+    return [*blocks, "\n".join([top, *rows] if top else rows)]
+
+
+def whole_page(entries: List[Dict]) -> Dict:
+    """
+    Docling's entries of one page as one text, with the tables in their place.
+
+    Stored apart from the text around it, a small table was seldom found, and
+    the AI got a few rows where it used to get the page. On 30 questions about
+    the tables of a 62-page guide the right row reached it 18 times that way,
+    27 times with the quick reading, and 29 times with the page kept together.
+    """
+    parts: List[str] = []
+    for entry in entries:
+        parts += _table_blocks(entry) if entry["kind"] == "table" else [entry["text"]]
+    return {"page": entries[0]["page"], "kind": "text", "text": "\n\n".join(parts)}
 
 
 def combine(quick: List[Dict], better: List[Dict]) -> List[Dict]:
     """
-    Docling's entries, plus what only the quick reading has: the text of a page
+    Docling's pages, plus what only the quick reading has: the text of a page
     Docling has nothing for or left something out of, and the tables of a page
     where Docling saw fewer. Better a sentence twice than a sentence gone.
     """
@@ -169,7 +204,8 @@ def combine(quick: List[Dict], better: List[Dict]) -> List[Dict]:
         # parse_pdf() gives a page's text first, then each table it found.
         text, *tables = [e for e in quick if e["page"] == page and e["text"].strip()] or [None]
         new = [e for e in better if e["page"] == page]
-        combined += new
+        if new:
+            combined.append(whole_page(new))
         if text:
             expected = _characters([text])
             kept = sum((expected & _characters(new)).values())

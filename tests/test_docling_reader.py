@@ -19,48 +19,54 @@ def _grid(rows, heading_rows=1):
     return [[Cell(t, r, c, column_header=r < heading_rows) for c, t in enumerate(row)] for r, row in enumerate(rows)]
 
 
-def test_each_row_is_one_line_of_column_equals_value():
-    assert table_lines(_grid([["Quarter", "Costs"], ["Q1", "80,000"], ["Q2", "85,000"]])) == [
-        "Quarter=Q1, Costs=80,000", "Quarter=Q2, Costs=85,000"]
+def test_the_column_names_are_given_once_and_each_row_is_one_line():
+    assert table_lines(_grid([["Quarter", "Costs"], ["Q1", "80,000"], ["Q2", "85,000"]])) == (
+        "Quarter | Costs", ["Q1 | 80,000", "Q2 | 85,000"])
 
 
 def test_a_value_without_a_column_heading_is_kept():
     # The quick reading drops these, and with them the name of every row.
-    assert table_lines(_grid([["", "2024"], ["Rent", "$12,200"]])) == ["Rent, 2024=$12,200"]
+    assert table_lines(_grid([["", "2024"], ["Rent", "$12,200"]])) == ("- | 2024", ["Rent | $12,200"])
 
 
-def test_an_empty_cell_is_left_out_and_an_empty_row_too():
-    assert table_lines(_grid([["Item", "Cost"], ["Desk", ""], ["", ""], ["Lamp", "40"]])) == [
-        "Item=Desk", "Item=Lamp, Cost=40"]
+def test_an_empty_cell_keeps_its_place_and_an_empty_row_is_left_out():
+    assert table_lines(_grid([["Item", "Cost"], ["Desk", ""], ["", ""], ["Lamp", "40"]])) == (
+        "Item | Cost", ["Desk | -", "Lamp | 40"])
 
 
-def test_two_rows_of_headings_are_joined():
+def test_two_rows_of_headings_are_joined_and_a_shared_one_is_written_once():
     wide = Cell("2024", 0, 1, column_header=True, col_span=2)
     grid = [[Cell("", 0, 0, True), wide, wide],
             [Cell("Team", 1, 0, True), Cell("Plan", 1, 1, True), Cell("Actual", 1, 2, True)],
             [Cell("Ops", 2, 0), Cell("5", 2, 1), Cell("7", 2, 2)]]
-    assert table_lines(grid) == ["Team=Ops, 2024 Plan=5, 2024 Actual=7"]
+    assert table_lines(grid) == ("Team | 2024 Plan | Actual", ["Ops | 5 | 7"])
+
+
+def test_a_value_over_two_columns_does_not_move_the_next_one():
+    wide = Cell("closed", 1, 0, col_span=2)
+    grid = [_grid([["Mon", "Tue", "Wed"]])[0], [wide, wide, Cell("open", 1, 2)]]
+    assert table_lines(grid) == ("Mon | Tue | Wed", ["closed | - | open"])
 
 
 def test_a_row_that_is_one_merged_cell_is_a_sub_heading():
     merged = Cell("Transportation", 1, 0, col_span=2)
     grid = [_grid([["Item", "Cost"]])[0], [merged, merged], [Cell("Taxi", 2, 0), Cell("30", 2, 1)]]
-    assert table_lines(grid) == ["Transportation", "Item=Taxi, Cost=30"]
+    assert table_lines(grid) == ("Item | Cost", ["Transportation", "Taxi | 30"])
 
 
 def test_a_table_with_no_headings_or_only_headings_keeps_its_values():
-    assert table_lines(_grid([["Name", "Asha"], ["Team", "Ops"]], heading_rows=0)) == ["Name, Asha", "Team, Ops"]
-    assert table_lines(_grid([["Name", "Asha"]], heading_rows=1)) == ["Name, Asha"]
-    assert table_lines([]) == []
+    assert table_lines(_grid([["Name", "Asha"], ["Team", "Ops"]], heading_rows=0)) == ("", ["Name | Asha", "Team | Ops"])
+    assert table_lines(_grid([["Name", "Asha"]], heading_rows=1)) == ("", ["Name | Asha"])
+    assert table_lines([]) == ("", [])
 
 
 def test_line_breaks_inside_a_cell_do_not_break_the_row():
-    assert table_lines(_grid([["Item\nname", "Cost"], ["Desk\nlamp", "40"]])) == ["Item name=Desk lamp, Cost=40"]
+    assert table_lines(_grid([["Item\nname", "Cost"], ["Desk\nlamp", "40"]])) == ("Item name | Cost", ["Desk lamp | 40"])
 
 
 def test_dot_leaders_are_removed_but_numbers_are_not():
     grid = _grid([["Quarter . . . . . .", "Share"], ["First . . . . . . .", ". . . . . 12.5%"], ["Version 1.2.3", "..."]])
-    assert table_lines(grid) == ["Quarter=First, Share=12.5%", "Quarter=Version 1.2.3, Share=..."]
+    assert table_lines(grid) == ("Quarter | Share", ["First | 12.5%", "Version 1.2.3 | ..."])
 
 
 # ── what a table without a caption is called ──────────────────────────────────
@@ -90,26 +96,27 @@ def test_a_heading_moves_to_the_table_it_names():
     # Left in the text, it came first in a search for the table, without the numbers.
     entries = []
     add_text(entries, 58, "Amounts for 2022")
-    add_table(entries, 58, "", ["Over=56,000, First year=1"])
-    assert entries == [{"page": 58, "kind": "table", "title": "Amounts for 2022", "text": "Over=56,000, First year=1"}]
+    add_table(entries, 58, "", "Over | First year", ["56,000 | 1"])
+    assert entries == [{"page": 58, "kind": "table", "title": "Amounts for 2022", "columns": "Over | First year",
+                        "text": "56,000 | 1"}]
 
 
 def test_only_the_heading_moves():
     entries = []
     add_text(entries, 58, "See the tables below.")
     add_text(entries, 58, "Amounts for 2022")
-    add_table(entries, 58, "", ["Over=56,000"])
-    add_table(entries, 58, "Table 2. Limits", ["Over=57,000"])
+    add_table(entries, 58, "", "Over", ["56,000"])
+    add_table(entries, 58, "Table 2. Limits", "Over", ["57,000"])
     assert [(e["kind"], e.get("title"), e["text"]) for e in entries] == [
         ("text", None, "See the tables below."),
-        ("table", "Amounts for 2022", "Over=56,000"), ("table", "Table 2. Limits", "Over=57,000")]
+        ("table", "Amounts for 2022", "56,000"), ("table", "Table 2. Limits", "57,000")]
 
 
 def test_a_sentence_from_a_long_paragraph_is_copied_not_moved():
     paragraph = "He drives to work. " * 12 + "The results are shown in the following table."
     entries = []
     add_text(entries, 5, paragraph)
-    add_table(entries, 5, "", ["a=1"])
+    add_table(entries, 5, "", "a", ["1"])
     assert entries[0]["text"] == paragraph and entries[1]["title"] == "The results are shown in the following table."
 
 
@@ -124,8 +131,8 @@ def test_page_footers_join_the_text_of_their_page():
 def test_a_table_takes_no_name_from_another_page_or_from_before_another_table():
     entries = []
     add_text(entries, 1, "Amounts for 2022")
-    add_table(entries, 2, "", ["a=1"])
-    add_table(entries, 2, "", ["b=2"])
+    add_table(entries, 2, "", "a", ["1"])
+    add_table(entries, 2, "", "b", ["2"])
     assert [e.get("title") for e in entries] == [None, "", ""]
 
 

@@ -116,8 +116,8 @@ def test_pdf_is_ready_at_once_and_better_later(client, docling):
     assert after["reread"] == {"state": "done", "progress": None}
     assert after["uploaded_at"] == during["uploaded_at"]
     saved = pg.db_get_chunks_for_file(uploaded["file_id"])
-    assert [c["text"] for c in saved] == [BETTER[0]["text"]]
-    assert saved[0]["metadata"]["section"] == "Page 1 | Table"
+    assert [c["text"] for c in saved] == [" ".join(BETTER[0]["text"].split())]
+    assert saved[0]["metadata"]["section"] == "Page 1"      # the table stays with its page
     assert pg.db_get_document(uploaded["file_id"])["chunk_count"] == after["chunk_count"] == 1
 
 

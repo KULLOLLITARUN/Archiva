@@ -10,7 +10,7 @@ failures before ever returning an answer.
 > service. See [Known Limitations](#known-limitations-deliberate-not-oversights)
 > before deploying it anywhere other endpoints can reach.
 
-CI: the full test suite (767 tests) runs on every push/PR via
+CI: the full test suite (769 tests) runs on every push/PR via
 `.github/workflows/tests.yml`, including a real Postgres service — no
 Groq API key required, every LLM call in the suite is mocked.
 
@@ -251,7 +251,7 @@ rag_agentic/
 │   ├── golden_queries.json, answer_baseline.json, fixtures/
 │   ├── public_cases.json, public_baseline.json, public_docs/
 │
-├── tests/                  ← 767 tests, unit + HTTP integration + Postgres
+├── tests/                  ← 769 tests, unit + HTTP integration + Postgres
 ├── .github/workflows/       ← CI (runs a Postgres service too)
 │
 └── frontend/                ← React + Vite UI
@@ -349,7 +349,7 @@ explanations. The most commonly tuned:
 
 ```bash
 pip install -r requirements.txt   # includes pytest
-pytest -v                          # 767 tests, no API key needed
+pytest -v                          # 769 tests, no API key needed
 python eval/run_eval.py            # retrieval-quality report (BM25 + hybrid/dense)
 python eval/run_public_eval.py     # harder: 68 questions on long public documents
 ```
@@ -447,6 +447,7 @@ python setup_docling.py D:/archiva-docling   # any folder outside the project, a
 # DOCLING_DIR=D:/archiva-docling
 ```
 
+- **Tables stay on their page:** each table is written with its column names once and stored together with the text around it. On 30 new questions about the tables of a 62-page guide, the right row reached the AI for 29, against 27 with the quick reading. When tables were stored on their own it was only 18.
 - **Its own environment:** Docling needs a newer `httpx` than the pinned `groq` client can work with, so it runs as a separate program with its own Python. It is not given the API keys or the database password, and it is told to use the models on disk rather than the network.
 - **Nothing gets lost:** a page where Docling has less than 90% of the quick reading's characters keeps both readings, and so do the tables of a page where Docling found fewer. If Docling fails, the quick reading stays, and the library says so.
 - **Cost:** about 5 seconds a page on a laptop without a graphics card: a 62-page guide took 5 minutes, most of it on pages of large tables. It uses up to 2.4 GB of memory meanwhile, runs at low priority, and does one file at a time.

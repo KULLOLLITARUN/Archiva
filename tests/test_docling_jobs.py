@@ -12,12 +12,14 @@ import pytest
 
 import retrieval.store as store_module
 from ingestion import docling_jobs
+from ingestion.chunker import chunk_document
 from ingestion.reingest import save_uploaded_file
 from retrieval.store import MultiDocStore
 
 QUICK = "Quarter Costs Q1 80,000 Q2 85,000 The budget was approved in March."
 BETTER = [{"page": 1, "kind": "text", "text": "The budget was approved in March."},
-          {"page": 1, "kind": "table", "title": "Budget", "text": "Quarter=Q1, Costs=80,000\nQuarter=Q2, Costs=85,000"}]
+          {"page": 1, "kind": "table", "title": "Budget", "columns": "Quarter | Costs", "text": "Q1 | 80,000\nQ2 | 85,000"}]
+PAGE = "The budget was approved in March.\n\nBudget\nQuarter | Costs\nQ1 | 80,000\nQ2 | 85,000"
 
 
 @pytest.fixture(autouse=True)
@@ -81,9 +83,9 @@ def test_the_better_reading_replaces_the_passages(monkeypatch, tmp_path, calls):
     store = _store(tmp_path)
     _run_all(store)
 
-    assert _texts(store) == ["The budget was approved in March.", "Budget\n" + BETTER[1]["text"]]
+    assert _texts(store) == [" ".join(PAGE.split())]
     record = store.files["f1"]
-    assert (record["reread"], record["chunk_count"], record["uploaded_at"]) == ("done", 2, "2026-12-28T10:00:00+00:00")
+    assert (record["reread"], record["chunk_count"], record["uploaded_at"]) == ("done", 1, "2026-12-28T10:00:00+00:00")
     assert calls["synced"] == ["f1"]
 
 
@@ -142,7 +144,7 @@ def test_a_missing_upload_keeps_the_quick_reading(monkeypatch, tmp_path):
 
 
 def test_a_full_library_keeps_the_quick_reading(monkeypatch, tmp_path):
-    _docling_gives(monkeypatch)
+    _docling_gives(monkeypatch, [BETTER[0], {**BETTER[0], "page": 2, "text": "Page two."}])
     monkeypatch.setattr(store_module, "MAX_TOTAL_CHUNKS", 1)
     store = _store(tmp_path)
     _run_all(store)
@@ -210,12 +212,13 @@ def test_a_long_file_keeps_its_last_page(monkeypatch, tmp_path):
         "pdf", reread="waiting")
     _run_all(store)
     assert asked == [3]
-    assert _texts(store) == ["page 1 text", "page 1 table", "page 2 text", "page 2 table", "page 3"]
+    assert _texts(store) == ["page 1 text page 1 table", "page 2 text page 2 table", "page 3"]
 
 
 def test_far_too_many_passages_keep_the_quick_reading(monkeypatch, tmp_path):
     monkeypatch.setattr(docling_jobs, "MAX_CHUNKS_PER_FILE", 1)
-    _docling_gives(monkeypatch)
+    _docling_gives(monkeypatch, [{**BETTER[0], "page": n, "text": f"page {n}"} for n in (1, 2, 3)])
+    monkeypatch.setattr(docling_jobs, "parse_file", lambda content, filename: [{"page": 1, "text": QUICK}])
     store = _store(tmp_path)
     _run_all(store)
     assert _texts(store) == [QUICK] and store.files["f1"]["reread"] == "failed"
@@ -244,19 +247,36 @@ def test_a_table_only_the_quick_reading_found_is_kept():
     assert docling_jobs.combine([text, table], [as_text]) == [as_text, table]
 
     found = {"page": 1, "kind": "table", "text": "Quarter=Q1, Costs=80000"}
-    assert docling_jobs.combine([text, table], [as_text, found]) == [as_text, found]
+    assert docling_jobs.combine([text, table], [as_text, found]) == [
+        {**as_text, "text": "Budget Quarter Costs Q1 80000\n\nQuarter=Q1, Costs=80000"}]
 
 
 def test_a_caption_that_is_only_in_the_table_title_is_not_missing():
     quick = [{"page": 1, "text": "Table 5. Travel limits for the current year City Delhi"}]
     better = [{"page": 1, "kind": "table", "title": "Table 5. Travel limits for the current year", "text": "City=Delhi"}]
-    assert docling_jobs.combine(quick, better) == better
+    assert docling_jobs.combine(quick, better) == [docling_jobs.whole_page(better)]
 
 
 def test_words_joined_or_split_differently_do_not_count_as_missing():
     quick = [{"page": 1, "text": "The reim-\nbursement li mit is $12,200 for every em ployee"}]
     better = [{"page": 1, "kind": "text", "text": "The reimbursement limit is $12,200 for every employee"}]
     assert docling_jobs.combine(quick, better) == better
+
+
+def test_a_page_is_kept_together_with_its_tables_in_their_place():
+    after = {"page": 1, "kind": "text", "text": "Figures in dollars."}
+    assert docling_jobs.whole_page([*BETTER, after]) == {"page": 1, "kind": "text", "text": f"{PAGE}\n\nFigures in dollars."}
+
+
+def test_every_part_of_a_long_table_says_what_it_is():
+    rows = [f"{n},000 | {n + 1},000 | {n * 7} | {n * 9}" for n in range(400)]
+    page = docling_jobs.whole_page([{"page": 1, "kind": "table", "title": "Amounts for 2025",
+                                     "columns": "Over | Not over | 1st | 2nd", "text": "\n".join(rows)}])
+    parents = {c["metadata"]["parent_text"] for c in chunk_document([page], "f", "a.pdf", "pdf")}
+    assert len(parents) > 1
+    assert all(p.startswith("Amounts for 2025\nOver | Not over | 1st | 2nd\n") for p in parents)
+    kept = "\n".join(parents).split("\n")
+    assert all(kept.count(row) == 1 for row in rows)
 
 
 def test_pages_stay_in_order():
