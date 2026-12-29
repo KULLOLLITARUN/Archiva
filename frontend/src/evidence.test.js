@@ -231,6 +231,13 @@ describe('highlight', () => {
     expect(marked('Total Amount After Tax 4,490.00', 'The total is 4,490.00.')).toEqual(['4,490.00'])
   })
 
+  it('does not take 2.5 for 25, but still matches U.S. with US', () => {
+    expect(marked('Rate 2.5%', 'The limit is $25.')).toEqual([])
+    expect(marked('Limit 25', 'The rate is 2.5%.')).toEqual([])
+    expect(marked('Rate 2.5%', 'The rate is 2.5%.')).toEqual(['Rate 2.5'])
+    expect(marked('Ask the U.S. team', 'It is the US team.')).toEqual(['the U.S'])
+  })
+
   it('marks runs of shared words but not lone common words', () => {
     expect(marked('Take a snapshot of the OS disk first', 'Take a snapshot of the OS disk.')).toEqual(['Take a snapshot of the OS disk'])
     expect(marked('the bank is open', 'the answer')).toEqual([])

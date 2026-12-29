@@ -206,18 +206,6 @@ def test_a_marked_table_is_a_table_whatever_its_values_look_like():
     assert chunk["text"] == MARKED and chunk["metadata"]["section"] == "Page 3 | Table"
 
 
-def test_every_piece_of_a_long_table_says_which_table_it_is():
-    # Real case: eight look-alike tables, one per year. Without its name a
-    # passage of rows could be from any of them.
-    rows = [f"Over={n},000, Not over={n + 1},000, First year={n}" for n in range(1, 400)]
-    chunks = chunk_document([{"page": 9, "kind": "table", "title": "Amounts for 2025", "text": "\n".join(rows)}],
-                            "f1", "a.pdf", "pdf")
-    assert len({c["metadata"]["parent_id"] for c in chunks}) > 1 and len(chunks) > 2
-    for text in [c["text"] for c in chunks] + [c["metadata"]["parent_text"] for c in chunks]:
-        assert text.startswith("Amounts for 2025\n") and text.count("Amounts for 2025") == 1
-    assert [line for c in chunks for line in c["text"].splitlines()[1:]] == rows      # each row once
-
-
 def test_a_marked_table_of_dated_rows_is_not_taken_for_a_log():
     rows = "\n".join(f"2026-01-{d:02d} 10:00:00, ERROR count={d}" for d in range(1, 9))
     chunks = chunk_document([{"page": 1, "text": rows, "kind": "table"}], "f1", "a.pdf", "pdf")

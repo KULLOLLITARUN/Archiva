@@ -56,6 +56,7 @@ def _serialize_entry(entry: MemoryEntry) -> dict:
                 "page":     s.page,
                 "text":     s.text,
                 "score":    s.score,
+                "file_id":  s.file_id,
             }
             for s in entry.sources
         ],
@@ -76,6 +77,7 @@ def _deserialize_entry(d: dict) -> MemoryEntry:
                 page=s["page"],
                 text=s["text"],
                 score=s["score"],
+                file_id=s.get("file_id"),
             )
             for s in d.get("sources", [])
         ],

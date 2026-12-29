@@ -8,7 +8,7 @@ the command line and two kinds of output:
 
   stdout   one JSON object per line: {"done": 3, "total": 62}
   OUTPUT   {"entries": [{"page": 3, "text": "...", "kind": "text"|"table"}, ...]}
-           in reading order; a table also has "title" ("" if it has no name)
+           in reading order; a table also has "title" and "columns" ("" if it has none)
 
     python -I -X utf8 docling_reader.py INPUT.pdf OUTPUT.json [--max-pages N]
     python -I -X utf8 docling_reader.py --download      (setup_docling.py)
@@ -57,14 +57,15 @@ def _distinct(cells) -> list:
     return kept
 
 
-def table_lines(grid: List[list]) -> List[str]:
+def table_lines(grid: List[list]) -> Tuple[str, List[str]]:
     """
-    A table as one "column=value, column=value" line per row, the form the
-    other parsers already give tables in.
+    A table as its column names ("Quarter | Costs", "" if it has none) and one
+    "Q1 | 80,000" line per row, with "-" for an empty cell.
 
-    Unlike those, nothing is dropped: a value whose column has no heading is
-    written on its own, and so is a row that is one merged cell (a sub-heading
-    such as "Transportation" across the whole table).
+    The names are not repeated in every row: with long ones, a row of seven
+    short figures took 250 characters, and a table ten times its space.
+    A row that is one merged cell (a sub-heading such as "Transportation"
+    across the whole table) is written on its own.
     """
     rows = [row for row in grid if any(_cell_text(c) for c in row)]
     heading_rows = 0
@@ -73,14 +74,18 @@ def table_lines(grid: List[list]) -> List[str]:
     if heading_rows == len(rows):
         heading_rows = 0      # all headings and no values: treat them as values
 
-    headings: List[str] = []
+    columns: List[str] = []
+    group: List[str] = []
     for column in range(len(rows[0]) if rows and heading_rows else 0):
         parts: List[str] = []      # "2024" above "Revenue" becomes "2024 Revenue"
         for row in rows[:heading_rows]:
             part = _cell_text(row[column])
             if part and part not in parts:
                 parts.append(part)
-        headings.append(" ".join(parts))
+        # A name over several columns is written at the first of them only.
+        same_group = len(parts) > 1 and parts[:-1] == group
+        columns.append((parts[-1] if same_group else " ".join(parts)) or "-")
+        group = parts[:-1]
 
     lines: List[str] = []
     for row in rows[heading_rows:]:
@@ -88,13 +93,10 @@ def table_lines(grid: List[list]) -> List[str]:
         if len(cells) == 1 and cells[0].col_span > 1:
             lines.append(_cell_text(cells[0]))
             continue
-        values = []
-        for cell in cells:
-            column = cell.start_col_offset_idx
-            heading = headings[column] if column < len(headings) else ""
-            values.append(f"{heading}={_cell_text(cell)}" if heading else _cell_text(cell))
-        lines.append(", ".join(values))
-    return lines
+        # Every column keeps its place, or a value would move under another name.
+        lines.append(" | ".join(_cell_text(c) if _cell_text(c) and c.start_col_offset_idx == i else "-"
+                                for i, c in enumerate(row)))
+    return " | ".join(columns), lines
 
 
 def lead_in(text: str) -> str:
@@ -117,7 +119,7 @@ def add_text(entries: List[Dict], page: int, text: str) -> None:
         entries.append({"page": page, "kind": "text", "text": text})
 
 
-def add_table(entries: List[Dict], page: int, caption: str, lines: List[str]) -> None:
+def add_table(entries: List[Dict], page: int, caption: str, columns: str, lines: List[str]) -> None:
     title = caption
     above = entries[-1] if entries else None
     if not title and above and above["kind"] == "text" and above["page"] == page:
@@ -132,7 +134,7 @@ def add_table(entries: List[Dict], page: int, caption: str, lines: List[str]) ->
         above["text"] = "\n\n".join(paragraphs)
         if not re.search(r"\w", above["text"]):
             entries.pop()
-    entries.append({"page": page, "kind": "table", "title": title, "text": "\n".join(lines)})
+    entries.append({"page": page, "kind": "table", "title": title, "columns": columns, "text": "\n".join(lines)})
 
 
 def add_margins(entries: List[Dict], margins: List[Dict]) -> List[Dict]:
@@ -184,7 +186,7 @@ def document_entries(document) -> List[Dict]:
     entries: List[Dict] = []
     margins: List[Dict] = []
     tables = {table.self_ref: table_lines(table.data.grid) for table in document.tables}
-    captions = {ref.cref for table in document.tables if tables[table.self_ref] for ref in table.captions}
+    captions = {ref.cref for table in document.tables if tables[table.self_ref][1] for ref in table.captions}
     # Margins and the words inside figures are kept: the quick reading has them,
     # and a better reading must not lose text.
     layers = {ContentLayer.BODY, ContentLayer.FURNITURE}
@@ -192,8 +194,8 @@ def document_entries(document) -> List[Dict]:
         if not getattr(item, "prov", None):
             continue
         if isinstance(item, TableItem):
-            if tables[item.self_ref]:
-                add_table(entries, item.prov[0].page_no, _one_line(item.caption_text(document)), tables[item.self_ref])
+            if tables[item.self_ref][1]:
+                add_table(entries, item.prov[0].page_no, _one_line(item.caption_text(document)), *tables[item.self_ref])
         elif isinstance(item, TextItem) and item.self_ref not in captions:
             text = _DOT_LEADER.sub(" ", item.text or item.orig).strip()      # a formula has only the original
             if not text:

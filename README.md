@@ -10,7 +10,7 @@ failures before ever returning an answer.
 > service. See [Known Limitations](#known-limitations-deliberate-not-oversights)
 > before deploying it anywhere other endpoints can reach.
 
-CI: the full test suite (744 tests) runs on every push/PR via
+CI: the full test suite (773 tests) runs on every push/PR via
 `.github/workflows/tests.yml`, including a real Postgres service — no
 Groq API key required, every LLM call in the suite is mocked.
 
@@ -224,6 +224,7 @@ rag_agentic/
 │   ├── ocr_jobs.py               background OCR jobs: lifecycle, leases, recovery
 │   ├── docling_jobs.py           optional second, detailed reading of PDFs, in the background
 │   ├── docling_reader.py         the program that does it, run with Docling's own Python
+│   ├── pdf_page.py               a PDF page as a picture, and where a cited passage is on it
 │   ├── chunker.py               parent-child chunking, log-aware chunking
 │   └── reingest.py               persisted-file reprocessing (REINGEST action)
 │
@@ -250,7 +251,7 @@ rag_agentic/
 │   ├── golden_queries.json, answer_baseline.json, fixtures/
 │   ├── public_cases.json, public_baseline.json, public_docs/
 │
-├── tests/                  ← 744 tests, unit + HTTP integration + Postgres
+├── tests/                  ← 773 tests, unit + HTTP integration + Postgres
 ├── .github/workflows/       ← CI (runs a Postgres service too)
 │
 └── frontend/                ← React + Vite UI
@@ -266,6 +267,8 @@ rag_agentic/
 | POST   | `/chat/stream` | Same, streamed via SSE |
 | POST   | `/upload` | Upload a document (`.txt/.pdf/.docx/.md/.csv/.html`) |
 | DELETE | `/files/{file_id}` | Remove a file and its chunks |
+| GET    | `/files/{file_id}/pages/{number}` | A page of an uploaded PDF, as a PNG |
+| POST   | `/files/{file_id}/pages/{number}/marks` | Where a cited passage's marked words are on that page |
 | GET    | `/docs-loaded` | List loaded files + chunk counts + opening text (`ocr: true` for scans; `reread` for a [detailed reading](#detailed-reading-of-pdfs-docling)) |
 | POST   | `/reload` | Re-index everything in `test_docs/` |
 | GET    | `/suggestions` | LLM-generated questions from loaded documents, with the file each is about |
@@ -346,7 +349,7 @@ explanations. The most commonly tuned:
 
 ```bash
 pip install -r requirements.txt   # includes pytest
-pytest -v                          # 744 tests, no API key needed
+pytest -v                          # 773 tests, no API key needed
 python eval/run_eval.py            # retrieval-quality report (BM25 + hybrid/dense)
 python eval/run_public_eval.py     # harder: 68 questions on long public documents
 ```
@@ -444,11 +447,25 @@ python setup_docling.py D:/archiva-docling   # any folder outside the project, a
 # DOCLING_DIR=D:/archiva-docling
 ```
 
+- **Tables stay on their page:** each table is written with its column names once and stored together with the text around it. On 30 new questions about the tables of a 62-page guide, the right row reached the AI for 29, against 27 with the quick reading. When tables were stored on their own it was only 18.
 - **Its own environment:** Docling needs a newer `httpx` than the pinned `groq` client can work with, so it runs as a separate program with its own Python. It is not given the API keys or the database password, and it is told to use the models on disk rather than the network.
 - **Nothing gets lost:** a page where Docling has less than 90% of the quick reading's characters keeps both readings, and so do the tables of a page where Docling found fewer. If Docling fails, the quick reading stays, and the library says so.
 - **Cost:** about 5 seconds a page on a laptop without a graphics card: a 62-page guide took 5 minutes, most of it on pages of large tables. It uses up to 2.4 GB of memory meanwhile, runs at low priority, and does one file at a time.
 - **Durable:** like OCR, a job is owned through a lease in Postgres and starts again after a restart. Deleting the document stops it.
 - **Which files:** PDFs uploaded while it is on. Scans go through OCR instead, and Word files came out the same either way. To have an older PDF read in detail, remove it and upload it again.
+
+---
+
+## Opening the Real PDF Page
+
+"Open the PDF page" beside a cited passage shows the page of the original file,
+scrolled to the words the answer shares with the passage.
+
+- **Nothing is stored for it.** The page is drawn, and the words are looked up in it, when it is opened (`ingestion/pdf_page.py`). It works for every PDF whose upload was kept, with or without Docling. Files added from `test_docs/` have no kept copy.
+- **Only certain places are marked.** A figure that stands on the page several times is marked only where the words around it, or its table row, say which one is meant. There can be fewer marks than in the passage, and the page says so when there are none.
+- **Scans** open too, without marks: the positions OCR finds are not saved.
+- **Older answers**, saved before this existed, don't record which document they came from, so they have no link.
+- **Access:** like everything else here it needs no login, so anyone who can reach the server can see the pages of the PDFs in the library. A removed document can no longer be opened.
 
 ---
 

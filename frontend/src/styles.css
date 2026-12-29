@@ -331,6 +331,22 @@ mark { position: relative; z-index: -1; color: inherit; background: var(--mark);
 .dlg kbd { padding: 1px 6px; font: 500 14px var(--f-ui); white-space: nowrap; background: var(--hover); border-radius: 4px; box-shadow: inset 0 0 0 1px var(--line); }
 .dlg .doc-confirm { margin: 0; flex-wrap: nowrap; }
 
+/* A page of a PDF: the dialog takes the height there is, and the page scrolls in it. */
+.dlg--page { --dlg-w: 980px; height: 100%; max-height: 100%; }
+.dlg--page .dlg-top { padding: 14px 16px 12px 28px; }
+.dlg--page .dlg-t h2 { font-size: 19px; overflow-wrap: anywhere; }
+.dlg--page .dlg-t p { font-size: 15px; }
+.dlg--page .turner { flex: none; margin: 0; }
+.dlg--page .turner .round:hover { background: var(--hover); }
+.dlg--page .turner .round[aria-disabled]:hover { background: none; }
+.dlg--page .dlg-body { overflow: auto; padding: 20px 28px 28px; background: var(--pane); }
+.pdfp { position: relative; min-width: 600px; background: #fff; box-shadow: 0 14px 30px -14px var(--shade), 0 1px 3px rgba(20, 10, 30, .16); }
+.pdfp img { display: block; width: 100%; height: 100%; }
+.pdfp-m { position: absolute; inset: 0; mix-blend-mode: multiply; }   /* as one layer, so marks that touch don't darken */
+.pdfp i { position: absolute; background: var(--mark); border-radius: 2px; box-shadow: 0 0 0 1.5px var(--mark); }
+.pdfp.unproven i { background: var(--grey); box-shadow: 0 0 0 1.5px var(--grey); }
+.pdfp-none { max-width: 420px; margin: 60px auto; text-align: center; color: var(--panesoft); }
+
 /* Playbook */
 .pb-lede { margin-bottom: 26px; font-size: 17.5px; }
 .pb-steps { list-style: none; display: grid; gap: 22px; }
@@ -497,6 +513,11 @@ mark { position: relative; z-index: -1; color: inherit; background: var(--mark);
   .dlg-top { padding: 26px 10px 12px 20px; cursor: grab; touch-action: none; }   /* the handle row drags the sheet */
   .dlg-top::before { content: ""; position: absolute; top: 9px; left: 50%; width: 40px; height: 4px; border-radius: 2px; background: var(--edge); transform: translateX(-50%); }
   .dlg-body { padding: 6px 20px 26px; }
+  /* The name gets its own line; the page buttons go under it. */
+  .dlg--page .dlg-top { flex-wrap: wrap; gap: 4px 12px; padding: 24px 10px 8px 20px; }
+  .dlg--page .dlg-t { flex: 1 1 calc(100% - 70px); }
+  .dlg--page .turner { order: 1; margin-left: -10px; }
+  .dlg--page .dlg-body { padding: 14px 14px 26px; }
   .pb-legend div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .pb-keys { grid-template-columns: minmax(0, 1fr); }
 
