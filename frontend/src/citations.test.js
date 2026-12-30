@@ -69,6 +69,48 @@ describe('answerHtml', () => {
   })
 })
 
+it('displays a tab, vertical tab and line break, which ran marked 18.0.1 out of memory', () => {
+  expect(answerHtml('Before.\n\t\x0b\nAfter.')).toContain('After.')
+})
+
+describe('several passages from one page', () => {
+  const one = [
+    { filename: 'terms.txt', page: 1, text: 'Either party may end the agreement by giving 45 days written notice.' },
+    { filename: 'terms.txt', page: 1, text: 'Late deliveries are charged at 3 percent of the order value, up to 90 days.' },
+    { filename: 'terms.txt', page: 1, text: 'The contract manager is reachable on weekdays between 7 am and 11 am.' },
+  ]
+  const tag = '[Source: terms.txt, page 1]'
+  const shown = (text, sources = one) => cites(answerHtml(text, sources)).map(c => c.n)
+
+  it('numbers each claim by the passage that has its words and numbers', () => {
+    expect(shown(`The notice period is 45 days. ${tag} Late deliveries cost 3 percent of the order. ${tag}`)).toEqual(['1', '2'])
+    expect(shown(`- Notice: 45 days ${tag}\n- The contract manager is reachable on weekdays ${tag}`)).toEqual(['1', '3'])
+  })
+
+  it('shows every candidate when the words do not settle it', () => {
+    expect(shown(`It is written down. ${tag}`)).toEqual(['1, 2, 3'])
+    // One citation for two facts from two passages.
+    expect(shown(`Notice is 45 days. Late deliveries cost 3 percent. ${tag}`)).toEqual(['1, 2, 3'])
+  })
+
+  it('names and opens all of them, and still collapses a repeat', () => {
+    const html = answerHtml(`It is written down. ${tag} ${tag}`, one)
+    expect(cites(html)).toEqual([{ n: '1, 2, 3', ns: '1 2 3' }])
+    expect(html).toContain('aria-label="Sources 1, 2, 3"')
+    expect(html).toContain('<span class="cite-end">down. <button')
+  })
+
+  it('does not decide from old passages that were cut short', () => {
+    const cut = [one[0], { ...one[1], text: one[1].text.padEnd(200, ' and more') .slice(0, 200) }]
+    expect(shown(`The notice period is 45 days. ${tag}`, cut)).toEqual(['1, 2'])
+  })
+
+  it('leaves other files out of it', () => {
+    const mixed = [...one, { filename: 'fees.pdf', page: 1, text: 'The fee is 45 euros.' }]
+    expect(shown(`The fee is 45 euros. [Source: fees.pdf, page 1]`, mixed)).toEqual(['4'])
+  })
+})
+
 describe('model-written source lines', () => {
   // Shape copied from a real answer: a bullet that only restates the
   // source, then the machine tag with a "|" separator and look-alike characters.
