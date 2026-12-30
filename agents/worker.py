@@ -23,6 +23,7 @@ from typing import Dict, Optional
 
 from groq import RateLimitError, APIStatusError
 
+from config import GROQ_TOKENS_PER_MINUTE
 from llm.groq_manager import groq_manager, retry_after_seconds
 
 # ── Retry configuration ────────────────────────────────────────────────────────
@@ -67,6 +68,20 @@ _TABLE_RULE = (
     "the year the question asks about. Say this in the sentence itself: the citation still "
     "holds only the filename and page number.\n"
 )
+
+# Reasoning models think before they answer, and pay for it out of max_tokens:
+# with 1024, one reply in ten came back empty or cut off (108 replies, December
+# 2026; the longest finished one took 961).
+_MIN_REPLY_TOKENS = 1024
+_MAX_REPLY_TOKENS = 2048
+_CHARS_PER_TOKEN  = 2.0     # tables of figures; prose is nearer 4, so this errs on the safe side
+
+
+def _reply_tokens(prompt: str, query: str) -> int:
+    """Room for the reply that still fits the per-minute limit beside this prompt."""
+    room = GROQ_TOKENS_PER_MINUTE - int((len(prompt) + len(query)) / _CHARS_PER_TOKEN)
+    return max(_MIN_REPLY_TOKENS, min(_MAX_REPLY_TOKENS, room))
+
 
 # ── Prompt builder ─────────────────────────────────────────────────────────────
 
@@ -158,9 +173,11 @@ def call_groq(model_id: str, prompt: str, query: str) -> str:
          retry the same key.
       3. On other RateLimitError / APIStatusError → mark key failed, try next key.
       4. On transient error → exponential back-off, same key.
-      5. After _MAX_RETRIES persistent failures → return friendly error string.
+      5. On a reply cut off by its length → ask once more with less reasoning.
+      6. After _MAX_RETRIES persistent failures → return friendly error string.
     """
     last_exc: Optional[Exception] = None
+    less_reasoning: dict = {}
     # We allow up to _MAX_RETRIES total attempts across any keys.
     for attempt in range(_MAX_RETRIES):
         current_key, client = groq_manager.get_client()
@@ -172,9 +189,18 @@ def call_groq(model_id: str, prompt: str, query: str) -> str:
                     {"role": "user",   "content": query},
                 ],
                 temperature=0.1,
-                max_tokens=1024,
+                max_tokens=_reply_tokens(prompt, query),
+                **less_reasoning,
             )
-            return response.choices[0].message.content
+            choice = response.choices[0]
+            if (
+                getattr(choice, "finish_reason", None) == "length"
+                and "gpt-oss" in model_id.lower() and not less_reasoning and attempt + 1 < _MAX_RETRIES
+            ):
+                print(f"  [WARN]  [worker] {model_id} ran out of room for its reply - asking again with less reasoning")
+                less_reasoning = {"extra_body": {"reasoning_effort": "low"}}
+                continue
+            return choice.message.content or ""
 
         except RateLimitError as exc:
             last_exc = exc
