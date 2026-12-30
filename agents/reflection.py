@@ -9,7 +9,8 @@ Upgrade (Part 1.2 / structured failure classification):
 Failure type mapping:
   RETRIEVAL_FAILURE      ← no results, answer_too_short, low_overlap (mild)
   INSUFFICIENT_CONTEXT   ← low_overlap on retry (need more chunks)
-  HALLUCINATION          ← ungrounded_numbers, possible_contradiction
+  HALLUCINATION          ← ungrounded_numbers, wrong_year_table,
+                           wrong_table_row, possible_contradiction
   FORMAT_ERROR           ← answer_too_long
   UNKNOWN                ← anything else
 
@@ -25,6 +26,7 @@ import re
 from typing import Dict, List, Optional, Set
 
 from config import GROQ_STRONG, MIN_OVERLAP_RATIO, STOPWORDS
+from agents.table_lookup import numbers_from_another_row, numbers_from_another_year
 
 # ── Named constants ────────────────────────────────────────────────────────────
 
@@ -490,7 +492,7 @@ def _map_failure_type(reason: str, attempt: int) -> str:
         return _FT_INSUFFICIENT
 
     if reason in ("ungrounded_numbers", "ungrounded_numbers_strong_model_failed",
-                  "possible_contradiction"):
+                  "wrong_year_table", "wrong_table_row", "possible_contradiction"):
         return _FT_HALLUCINATION
 
     if reason in ("answer_too_long",):
@@ -566,6 +568,15 @@ def reflect(
         if model_used != GROQ_STRONG:
             return _decision("retry_model", "ungrounded_numbers", 0.0, attempt)
         return _decision("refuse", "ungrounded_numbers_strong_model_failed", 0.0, attempt)
+
+    # ── Check 5b: Number from another year's table, or another row ───────────
+    # Never refused outright: a value that stays doubtful is shown as not
+    # verified, rather than hiding an answer this check may have misjudged.
+    texts = [c.get("_context_text") or c.get("text", "") for c in chunks]
+    if numbers_from_another_year(question or query, claims, texts):
+        return _decision("retry_model", "wrong_year_table", 0.0, attempt)
+    if numbers_from_another_row(question or query, claims, texts):
+        return _decision("retry_model", "wrong_table_row", 0.0, attempt)
 
     # ── Check 6: Answer too long ──────────────────────────────────────────────
     if word_count > _MAX_ANSWER_WORDS and model_used != GROQ_STRONG:

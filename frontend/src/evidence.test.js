@@ -41,6 +41,8 @@ describe('buildEvidence', () => {
 
   it.each([
     ['ungrounded_numbers', 'A number in the answer is not in the source'],
+    ['wrong_year_table', 'A number comes from another year’s table'],
+    ['wrong_table_row', 'A number comes from another row of the table'],
     ['possible_contradiction', 'May contradict the source'],
     ['judge_fail', 'A second check found a claim the passages don’t support'],
     ['low_confidence', 'Confidence too low to accept'],

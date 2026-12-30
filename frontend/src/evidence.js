@@ -38,6 +38,8 @@ const MAX_SUFFIX = '_max_attempts_reached'
 const FAILED_CHECK = {
   ungrounded_numbers: 'A number in the answer is not in the source',
   ungrounded_numbers_strong_model_failed: 'A number in the answer is not in the source',
+  wrong_year_table: 'A number comes from another year’s table',
+  wrong_table_row: 'A number comes from another row of the table',
   low_overlap: 'Wording barely overlaps the passages',
   low_overlap_retry_model: 'Wording barely overlaps the passages',
   possible_contradiction: 'May contradict the source',

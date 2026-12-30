@@ -41,6 +41,14 @@ def test_build_prompt_strict_mode_has_stronger_grounding_language():
     assert "DO NOT invent numbers" in prompt
 
 
+def test_build_prompt_asks_for_a_full_sentence_about_tables():
+    for mode in ("normal", "strict"):
+        prompt = build_prompt("q", "ctx", "qa", prompt_mode=mode)
+        rules = prompt.split("Context:")[0]
+        assert "names the table" in rules
+        assert "only the filename and page number" in rules
+
+
 def test_build_prompt_intent_specific_addition_per_intent():
     assert "bullet points" in build_prompt("q", "c", "summarize")
     assert "Compare across sources" in build_prompt("q", "c", "compare")
