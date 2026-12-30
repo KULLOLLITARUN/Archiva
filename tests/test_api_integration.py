@@ -54,6 +54,7 @@ def _no_background_embeddings(monkeypatch):
     # Keep these tests hermetic/fast — don't spin up the real embedding
     # thread (sentence-transformers download) on every upload.
     monkeypatch.setattr(store_module.MultiDocStore, "_trigger_embedding_precompute", lambda self, chunks: None)
+    monkeypatch.setattr(main, "precompute_embeddings", lambda chunks: None)
 
 
 def _truncate_tables():

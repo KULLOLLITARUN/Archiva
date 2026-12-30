@@ -57,6 +57,7 @@ class FakeDocling:
 def docling(monkeypatch, tmp_path):
     fake = FakeDocling()
     monkeypatch.setattr(store_module.MultiDocStore, "_trigger_embedding_precompute", lambda self, chunks: None)
+    monkeypatch.setattr(main, "precompute_embeddings", lambda chunks: None)
     for module in (main, ocr_jobs, docling_jobs):
         monkeypatch.setattr(module, "UPLOADED_DOCS_DIR", str(tmp_path))
     monkeypatch.setattr(docling_jobs, "ready", lambda: True)

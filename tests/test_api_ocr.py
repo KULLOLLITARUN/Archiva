@@ -44,6 +44,7 @@ OCR_TEXT = "The quarterly vendor review is held in March. Acme Corp supplies Pro
 @pytest.fixture(autouse=True)
 def _no_background_embeddings(monkeypatch):
     monkeypatch.setattr(store_module.MultiDocStore, "_trigger_embedding_precompute", lambda self, chunks: None)
+    monkeypatch.setattr(main, "precompute_embeddings", lambda chunks: None)
 
 
 def _truncate_tables():

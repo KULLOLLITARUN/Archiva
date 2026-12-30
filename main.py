@@ -12,7 +12,9 @@ import os
 import re
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from typing import Optional
 
 from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -559,9 +561,98 @@ async def upload_file(
             ),
         )
 
-    content_hash = compute_hash(content)
+    loop = asyncio.get_running_loop()
+    content_hash = await loop.run_in_executor(None, compute_hash, content)
 
-    # Duplicate check
+    known = _already_here(content_hash, filename)
+    if known is not None:
+        return known
+
+    file_id   = str(uuid.uuid4())
+    file_type = ext.lstrip(".")
+
+    # Up to a minute of work for a long PDF: on the event loop it left every other
+    # request unanswered until it was done.
+    try:
+        chunks = await loop.run_in_executor(
+            _upload_reader, _read_upload, content, filename, file_id, file_type)
+    except _UnreadableUpload as exc:
+        return UploadResponse(filename=filename, file_id="", chunk_count=0,
+                              status="error", message=str(exc))
+
+    # The same file may have arrived twice at once: the first is in by now.
+    known = _already_here(content_hash, filename)
+    if known is not None:
+        return known
+
+    if not chunks:
+        # A PDF with no extractable text is a scan. OCR takes too long to run
+        # inside this request, so queue it as a background job instead.
+        if ext == ".pdf" and ocr_jobs.ocr_ready():
+            return _queue_ocr_job(content, file_id, filename, file_type, content_hash)
+        hint = (
+            " This looks like a scanned PDF, but OCR is unavailable "
+            "(install rapidocr-onnxruntime and pypdfium2, or set OCR_ENABLED=true)."
+            if ext == ".pdf" else
+            " If this is a scanned PDF/image, convert it to searchable PDF/text."
+        )
+        return UploadResponse(filename=filename, file_id="", chunk_count=0,
+                              status="error",
+                              message="No readable text extracted." + hint)
+
+    # The document is in memory from add_file() and in Postgres a few awaits
+    # later: a reload from Postgres in between would drop it again.
+    with synchronizer.write_guard():
+        # On the event loop, like every change to the store.
+        _, add_status = store.add_file(
+            file_id=file_id, filename=filename, content_hash=content_hash,
+            chunks=chunks, file_type=file_type,
+        )
+
+        if add_status == "limit":
+            return UploadResponse(filename=filename, file_id="", chunk_count=0,
+                                  status="limit", message="Store is full.")
+
+        # Persist the raw bytes so /admin/reingestion-queue/process can later
+        # re-parse + re-chunk this file. Non-fatal: the upload already succeeded
+        # in-memory/in-store even if this write fails.
+        try:
+            await loop.run_in_executor(
+                None, save_uploaded_file, content, file_id, file_type, UPLOADED_DOCS_DIR)
+            # Searchable from here on. Docling reads the saved copy again later.
+            if ext == ".pdf" and docling_jobs.ready() and file_id in store.files:
+                store.files[file_id]["reread"] = "waiting"
+        except Exception as exc:
+            print(f"[WARN] Failed to persist uploaded file {filename!r} for reingestion: {exc}")
+
+        try:
+            await loop.run_in_executor(None, sync_file_to_postgres, store, file_id)
+        except Exception as exc:
+            return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
+                                  status="error",
+                                  message=f"Indexed but failed to persist to database: {exc}")
+
+        if file_id not in store.files:
+            # Removed (e.g. "clear all") while it was being saved. The save may
+            # have come last, and would bring the document back on a restart.
+            try:
+                delete_file_from_postgres(file_id)
+            except Exception as exc:
+                print(f"[WARN] Failed to persist deletion of {file_id!r}: {exc}")
+            return UploadResponse(filename=filename, file_id="", chunk_count=0, status="error",
+                                  message="The file was removed before its upload finished.")
+
+    try:
+        docling_jobs.start_next(store)
+    except Exception as exc:      # the next sync tick tries again
+        print(f"[WARN] Could not start the second reading of {filename!r}: {exc}")
+
+    return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
+                          status="ok", message=f"Successfully indexed {len(chunks)} chunks.")
+
+
+def _already_here(content_hash: str, filename: str) -> Optional[UploadResponse]:
+    """The reply for a file the library already has or is reading, else None."""
     if content_hash in store.file_hash_map:
         existing_id = store.file_hash_map[content_hash]
         return UploadResponse(filename=filename, file_id=existing_id,
@@ -581,76 +672,46 @@ async def upload_file(
             delete_file_from_postgres(pending_dup["file_id"])
         except Exception as exc:
             print(f"[WARN] Failed to clear failed OCR record {pending_dup['file_id']!r}: {exc}")
+    return None
 
+
+class _UnreadableUpload(Exception):
+    """The file couldn't be parsed or chunked; the message is for the user."""
+
+
+# One file at a time: several at once would compete with questions for the processor.
+_upload_reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="upload")
+
+
+def precompute_embeddings(chunks: list) -> None:
+    # Imported here: loading the library takes about 8 s, and would hold up the start.
+    from retrieval.dense import precompute_embeddings as embed
+    embed(chunks)
+
+
+def _read_upload(content: bytes, filename: str, file_id: str, file_type: str) -> list:
+    """
+    The slow part of an upload, on a worker thread: read, chunk and embed.
+    Leaves the store alone, which only the event loop changes. [] if the file
+    has no text.
+    """
     try:
         pages = parse_file(content, filename)
     except Exception as exc:
-        return UploadResponse(filename=filename, file_id="", chunk_count=0,
-                              status="error", message=f"Parse error: {exc}")
-
-    file_id   = str(uuid.uuid4())
-    file_type = ext.lstrip(".")
-
+        raise _UnreadableUpload(f"Parse error: {exc}") from exc
     try:
-        chunks = chunk_document(
-            pages=pages, file_id=file_id, filename=filename, file_type=file_type,
-        )
+        chunks = chunk_document(pages=pages, file_id=file_id, filename=filename, file_type=file_type)
     except Exception as exc:
-        return UploadResponse(filename=filename, file_id="", chunk_count=0,
-                              status="error", message=f"Chunking error: {exc}")
+        raise _UnreadableUpload(f"Chunking error: {exc}") from exc
+    chunks = [c for c in chunks if c.get("text", "").strip()]
 
-    valid_chunks = [c for c in chunks if c.get("text", "").strip()]
-    if not valid_chunks:
-        # A PDF with no extractable text is a scan. OCR takes too long to run
-        # inside this request, so queue it as a background job instead.
-        if ext == ".pdf" and ocr_jobs.ocr_ready():
-            return _queue_ocr_job(content, file_id, filename, file_type, content_hash)
-        hint = (
-            " This looks like a scanned PDF, but OCR is unavailable "
-            "(install rapidocr-onnxruntime and pypdfium2, or set OCR_ENABLED=true)."
-            if ext == ".pdf" else
-            " If this is a scanned PDF/image, convert it to searchable PDF/text."
-        )
-        return UploadResponse(filename=filename, file_id="", chunk_count=0,
-                              status="error",
-                              message="No readable text extracted." + hint)
-    chunks = valid_chunks
-
-
-    result_id, add_status = store.add_file(
-        file_id=file_id, filename=filename, content_hash=content_hash,
-        chunks=chunks, file_type=file_type,
-    )
-
-    if add_status == "limit":
-        return UploadResponse(filename=filename, file_id="", chunk_count=0,
-                              status="limit", message="Store is full.")
-
-    # Persist the raw bytes so /admin/reingestion-queue/process can later
-    # re-parse + re-chunk this file. Non-fatal: the upload already succeeded
-    # in-memory/in-store even if this write fails.
-    try:
-        save_uploaded_file(content, file_id, file_type, UPLOADED_DOCS_DIR)
-        # Searchable from here on. Docling reads the saved copy again later.
-        if ext == ".pdf" and docling_jobs.ready():
-            store.files[file_id]["reread"] = "waiting"
-    except Exception as exc:
-        print(f"[WARN] Failed to persist uploaded file {filename!r} for reingestion: {exc}")
-
-    try:
-        sync_file_to_postgres(store, file_id)
-    except Exception as exc:
-        return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
-                              status="error",
-                              message=f"Indexed but failed to persist to database: {exc}")
-
-    try:
-        docling_jobs.start_next(store)
-    except Exception as exc:      # the next sync tick tries again
-        print(f"[WARN] Could not start the second reading of {filename!r}: {exc}")
-
-    return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
-                          status="ok", message=f"Successfully indexed {len(chunks)} chunks.")
+    if chunks and store.has_room_for(len(chunks)):
+        try:
+            # Before the file is added: searches wait for missing embeddings.
+            precompute_embeddings(chunks)
+        except Exception as exc:      # add_file() tries again
+            print(f"[WARN] Could not embed {filename!r} yet: {exc}")
+    return chunks
 
 
 def _queue_ocr_job(content: bytes, file_id: str, filename: str, file_type: str,

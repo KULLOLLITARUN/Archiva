@@ -117,9 +117,8 @@ class MultiDocStore:
         Block until every document is embedded, or only file_id's if given.
 
         Call this before searching or saving, so no document is left out. Pass
-        the file_id when saving a single document: /upload does that on the
-        event loop, where waiting for some other, larger document would hold
-        up every request.
+        the file_id when saving a single document, so it doesn't wait for some
+        other, larger one.
 
         timeout limits the whole wait, however many documents it covers.
         Safe to call even when no thread has started (no-op).
@@ -172,7 +171,7 @@ class MultiDocStore:
         if content_hash in self.file_hash_map:
             return None, "duplicate"
 
-        if len(self.chunks) + len(chunks) > MAX_TOTAL_CHUNKS:
+        if not self.has_room_for(len(chunks)):
             return None, "limit"
 
         uploaded_at = uploaded_at or datetime.now(timezone.utc).isoformat()
@@ -357,6 +356,9 @@ class MultiDocStore:
     def get_chunk_hashes(self) -> Set[str]:
         """Return all content hashes present in the store (for cross-doc dedup)."""
         return set(self._chunk_hashes)
+
+    def has_room_for(self, chunk_count: int) -> bool:
+        return len(self.chunks) + chunk_count <= MAX_TOTAL_CHUNKS
 
     def total_chunks(self) -> int:
         return len(self.chunks)

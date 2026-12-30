@@ -100,8 +100,8 @@ def sync_file_to_postgres(store: MultiDocStore, file_id: str) -> None:
     embeddings aren't written as NULL - same race this module's
     docstring-referenced old _save_store() used to guard against for
     pickling, now guarding the Postgres write instead. Only this file's:
-    uploads call this on the event loop, which must not stall because some
-    other document is still embedding.
+    another document still embedding is no reason to wait. Run it off the
+    event loop: a long document takes seconds to write.
     """
     store.wait_for_embeddings(file_id)
 
