@@ -60,6 +60,19 @@ describe('a model the AI provider does not have', () => {
   })
 })
 
+describe('a fault that is not an answer', () => {
+  it.each([
+    ['api_key_problem', 'No answer was generated: the API key is missing or was not accepted.', 'won’t help until it is corrected'],
+    ['error', 'No answer was generated: something went wrong inside Archiva.', 'something went wrong inside Archiva'],
+  ])('%s is "No answer", not "Not in your documents"', (reflection_reason, content, note) => {
+    const ev = buildEvidence({ role: 'bot', content, reflection_reason, attempts: 1, confidence: 0, flagged: true, sources: [] })
+    expect(ev.kind).toBe('error')
+    expect(ev.title).toBe('No answer')
+    expect(ev.note).toContain(note)
+    expect(ev.checks).toEqual([])
+  })
+})
+
 describe('a provider outage', () => {
   it('is "No answer", not a grounded answer with 0% confidence', () => {
     const ev = buildEvidence({

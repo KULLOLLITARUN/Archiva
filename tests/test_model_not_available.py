@@ -127,5 +127,5 @@ def test_the_answer_eval_does_not_wait_or_grade_a_missing_model(monkeypatch):
     monkeypatch.setattr("agents.safety.safety_check", lambda q: {"safe": True})
     meter = SimpleNamespace(reset=lambda: None, prompt=0, completion=0, calls=0)
     record = answer_eval.run_case({"id": "x", "category": "c", "question": QUERY}, None, meter)
-    assert record["status"] == "error" and "model" in record["reasons"][0]
+    assert record["status"] == "error" and "model_unavailable" in record["reasons"][0]
     assert waits == []
