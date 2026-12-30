@@ -57,6 +57,16 @@ def is_rate_limited(model_id: str) -> bool:
     return time.monotonic() < _limited_until.get(model_id, 0.0)
 
 
+def is_model_error(exc: Exception) -> bool:
+    """True if Groq says the model itself doesn't exist or was retired: no key or retry fixes that."""
+    body = str(exc)
+    return isinstance(exc, APIStatusError) and (
+        "model_not_found" in body
+        or "model_decommissioned" in body
+        or getattr(exc, "status_code", None) == 404
+    )
+
+
 # Bare answers ("$102") have no words for reflection's overlap check, so right
 # ones were retried until the attempts ran out. Naming the table also makes the
 # model settle which of several near-identical tables (one per year) it reads.
@@ -239,16 +249,9 @@ def call_groq(model_id: str, prompt: str, query: str) -> str:
         except APIStatusError as exc:
             # Check if this is a permanent model error (not a key/rate issue).
             # model_not_found / model_decommissioned → no point rotating keys or retrying.
-            err_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
-            body = str(exc)
-            is_model_error = (
-                "model_not_found" in body
-                or "model_decommissioned" in body
-                or err_code == 404
-            )
-            if is_model_error:
+            if is_model_error(exc):
                 print(f"  [ERR]  [worker] Permanent model error — not retrying: {exc}")
-                raise  # Re-raise so callers (e.g. suggestions fallback) can catch it.
+                raise  # Re-raise so callers (the loop, the suggestions fallback) can ask another model.
             # Any other APIStatusError (server errors etc.) → treat like rate limit.
             groq_manager.mark_failed(current_key)
             last_exc = exc

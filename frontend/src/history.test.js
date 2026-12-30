@@ -47,6 +47,19 @@ describe('timeAgo', () => {
   it('is empty for a missing time', () => expect(timeAgo(undefined, now)).toBe(''))
 })
 
+describe('a model the AI provider does not have', () => {
+  it('is "No answer", and does not suggest trying again', () => {
+    const ev = buildEvidence({
+      role: 'bot', content: 'No answer was generated: the AI model "x" is not available from the AI provider.',
+      reflection_reason: 'model_unavailable', attempts: 1, confidence: 0, flagged: true, sources: [],
+    })
+    expect(ev.kind).toBe('error')
+    expect(ev.title).toBe('No answer')
+    expect(ev.note).toContain('until the settings are corrected')
+    expect(ev.checks).toEqual([])
+  })
+})
+
 describe('a provider outage', () => {
   it('is "No answer", not a grounded answer with 0% confidence', () => {
     const ev = buildEvidence({

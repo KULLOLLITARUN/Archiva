@@ -53,11 +53,12 @@ const NOT_FOUND_REASONS = ['explicit_not_found', 'no_chunks_retrieved', 'no_resu
 
 /**
  * True when there is no answer to verify: the request failed, or the AI
- * provider was unreachable / rate-limited (agents/loop.py returns
- * "provider_unavailable" with a fixed message, never a generated answer).
+ * provider was unreachable / rate-limited or doesn't have the configured model
+ * (agents/loop.py returns "provider_unavailable" / "model_unavailable" with a
+ * fixed message, never a generated answer).
  */
 export function isFailedAnswer(m) {
-  return Boolean(m.isError) || m.reflection_reason === 'error' || m.reflection_reason === 'provider_unavailable'
+  return Boolean(m.isError) || ['error', 'provider_unavailable', 'model_unavailable'].includes(m.reflection_reason)
     || (m.content || '').trim().startsWith('Service temporarily unavailable')
 }
 
@@ -156,6 +157,8 @@ export function buildEvidence(m) {
       title: 'No answer',
       note: unavailable
         ? 'The AI provider couldn’t be reached or its rate limit was hit, so nothing was generated or checked. Try again in a few minutes.'
+        : reason === 'model_unavailable'
+        ? 'The AI model Archiva is set to use isn’t available, so nothing was generated or checked. Trying again won’t help until the settings are corrected.'
         : (m.content || 'The request failed.'),
       confidence: null,
       checks: [],

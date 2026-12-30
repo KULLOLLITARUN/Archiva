@@ -56,7 +56,7 @@ from agents.context_optimizer import optimize_context, truncate_words
 from retrieval.search import apply_threshold, balanced_retrieval, hybrid_retrieve
 from retrieval.reranker import rerank
 from agents.router import route
-from agents.worker import SERVICE_UNAVAILABLE_ANSWER, build_prompt, call_groq, is_rate_limited
+from agents.worker import SERVICE_UNAVAILABLE_ANSWER, build_prompt, call_groq, is_model_error, is_rate_limited
 from agents.reflection import answered_part, reflect, should_force_strong_model
 from agents.query_rewriter import rewrite_for_retry
 from agents.judge import judge_faithfulness
@@ -88,6 +88,34 @@ def _provider_unavailable_result(attempt: int, search_queries: List[str]) -> Dic
         search_queries=search_queries, failure_type="PROVIDER_UNAVAILABLE",
     )
     result["answer"] = _PROVIDER_UNAVAILABLE_ANSWER
+    return result
+
+
+class _ModelNotAvailable(Exception):
+    """Groq doesn't have the configured model, and no other model could be asked."""
+
+
+def _ask(model_id: str, prompt: str, query: str) -> str:
+    try:
+        return call_groq(model_id, prompt, query)
+    except Exception as exc:
+        if is_model_error(exc):
+            raise _ModelNotAvailable(model_id) from exc
+        raise
+
+
+def _model_unavailable_result(model_id: str, attempt: int, search_queries: List[str]) -> Dict:
+    # Its own message, not the outage one: "try again in a few minutes" would
+    # be wrong, because only a change of settings fixes this.
+    result = _not_found_result(
+        attempt, reflected=attempt > 0, reason="model_unavailable",
+        search_queries=search_queries, failure_type="MODEL_UNAVAILABLE",
+    )
+    result["answer"] = (
+        f'No answer was generated: the AI model "{model_id}" is not available from the AI '
+        "provider. This is not an answer about your documents. The model names in "
+        "Archiva's settings (GROQ_FAST and GROQ_STRONG in the .env file) need to be corrected."
+    )
     return result
 
 
@@ -332,13 +360,22 @@ def _single_attempt(
         prompt_mode=state.prompt_mode,
         files_summary=files_summary,
     )
-    answer = call_groq(model_id, prompt, current_query)
+    try:
+        answer = _ask(model_id, prompt, current_query)
+    except _ModelNotAvailable:
+        # Wrong or retired model name: the other model can still answer.
+        if not may_switch or other_model(model_id) == model_id:
+            raise
+        print(f"  [WARN]  [loop] {model_id} is not available - asking {other_model(model_id)}; check the model names in .env")
+        model_id = other_model(model_id)
+        may_switch = False
+        answer = _ask(model_id, prompt, current_query)
     if (
         may_switch and answer == SERVICE_UNAVAILABLE_ANSWER
         and is_rate_limited(model_id) and not is_rate_limited(other_model(model_id))
     ):
         model_id = other_model(model_id)
-        answer = call_groq(model_id, prompt, current_query)
+        answer = _ask(model_id, prompt, current_query)
 
     # Collect reranker scores for observability
     reranker_scores = [
@@ -560,6 +597,9 @@ def _run_decomposed(
             # No point asking the remaining steps: the provider is down for all of them.
             print(f"  [ERR]  [loop] Provider unavailable at step {step} - abandoning the chain")
             return result
+        if result.get("reflection_reason") == "model_unavailable":
+            print(f"  [ERR]  [loop] Model not available at step {step} - abandoning the chain")
+            return result
         sub_results.append((header, result))
 
         answer = result.get("answer", "")
@@ -769,6 +809,14 @@ def run_reflection_loop(
             )
             best_result["healing_action"] = state.last_healing_action
             return best_result
+
+    except _ModelNotAvailable as exc:
+        # Used to fall into the handler below and end as "Not found in the
+        # document", blaming the documents for a wrong setting. Never cached.
+        print(f"  [ERR]  [loop] Model {exc} is not available - check the model names in .env")
+        result = _model_unavailable_result(str(exc), state.attempt, list(state.search_queries))
+        result["healing_action"] = state.last_healing_action
+        return result
 
     except Exception as exc:
         print(f"  [ERR]  [loop] Unexpected error: {exc}")
