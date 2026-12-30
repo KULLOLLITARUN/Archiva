@@ -152,7 +152,10 @@ def run_case(case, store, meter):
         "attempts": result.get("attempts"), "latency_s": round(latency, 2),
         "prompt_tokens": meter.prompt, "completion_tokens": meter.completion, "llm_calls": meter.calls,
     }
-    if is_unavailable(answer):
+    if record["reflection_reason"] == "model_unavailable":
+        # A setup problem, so no waiting and no verdict on the answer quality.
+        record.update(status="error", passed=False, reasons=["the configured model is not available"])
+    elif is_unavailable(answer):
         record.update(status="error", passed=False, reasons=["provider unavailable after retries"])
     else:
         passed, reasons = grade(case, answer, record["reflection_reason"])

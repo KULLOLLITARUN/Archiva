@@ -1051,12 +1051,12 @@ async def health() -> HealthResponse:
 
 def _produced_answer(loop_result: dict) -> bool:
     """
-    False when the AI provider was unreachable or rate-limited: the reply is a
-    fixed "Service temporarily unavailable" message, not an answer. It isn't
+    False when the AI provider was unreachable or rate-limited, or doesn't have
+    the configured model: the reply is a fixed message, not an answer. It isn't
     saved to the conversation (the next follow-up would be anchored to it)
     or logged as an answer (it counted against the validator pass rate).
     """
-    return loop_result.get("reflection_reason") != "provider_unavailable"
+    return loop_result.get("reflection_reason") not in ("provider_unavailable", "model_unavailable")
 
 
 def _answer_checks(loop_result: dict, model_id: str, elapsed_ms: int, flagged: bool) -> dict:
