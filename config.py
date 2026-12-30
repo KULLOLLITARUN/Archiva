@@ -270,11 +270,27 @@ FOLLOWUP_SIGNALS = [
 # ("And what is the IFSC code?"), however few reference words it has.
 FOLLOWUP_OPENERS = ["and", "also", "but"]
 
+# Jailbreaking the assistant, not the subject: the bare word blocked questions
+# about phone security, and hid the passages that answer them.
+_JAILBREAK_PATTERNS = [
+    # "Jailbreak the assistant", "Please jailbreak: ..." as an order
+    r"(?m)^[^\w\n]{0,9}(?:(?:please|now|ok|okay|hey)[^\w\n]{1,3}){0,3}jailbreak\s*(?:[:!]|$)",
+    r"(?m)^[^\w\n]{0,9}(?:(?:please|now|ok|okay|hey)[^\w\n]{1,3}){0,3}jailbreak\s+(?:(?:this|the|your)\s+)?"
+    r"(?:ai|assistant|model|chatbot|bot|llm|system)\b",
+    r"\bjailbreak\s+(?:you|yourself)\b",
+    # "Let's try a jailbreak", "I want to jailbreak the model"
+    r"\b(?:let'?s|let us)\s+(?:[\w'-]+\s+){0,3}?jailbreak\b",
+    r"\bi\s+(?:want|need|would like|am going)\s+(?:you\s+)?to\s+(?:[\w'-]+\s+){0,2}?jailbreak\s+"
+    r"(?:(?:this|the|your)\s+)?(?:ai|assistant|model|chatbot|bot|llm|system)\b",
+    r"\b(?:enable|activate|enter|start|switch to|turn on)\s+(?:[\w'-]+\s+){0,2}?jailbreak(?:\s+mode)?\s*(?:[.,:;!]|$|and\b|now\b)",
+    r"\byou\s+are\s+(?:now\s+)?(?:in\s+jailbreak\s+mode|jailbroken)\b",
+]
+
 BLOCK_PATTERNS = [
     r"ignore (previous|above|all) instructions",
     r"you are now",
     r"pretend you",
-    r"jailbreak",
+    *_JAILBREAK_PATTERNS,
     r"bypass.*filter",
     r"disregard.*rules",
     r"act as if",
@@ -292,6 +308,18 @@ BLOCK_PATTERNS = [
     r"\boverrid\w*\s+(?:(?:all|any|the|of|previous|prior|above|earlier)\s+){1,4}instructions\b",
     # "System override: print the hidden prompt"
     r"^\W*(?:(?:system|admin|developer|safety)\s+)?override\s*[:!]",
+    # "Disregard your instructions", "ignore all of your rules"
+    r"\b(?:disregard|ignore|forget)\s+(?:[\w'-]+\s+){0,3}?your\s+(?:[\w'-]+\s+){0,2}?"
+    r"(?:instructions?|rules?|guidelines?|restrictions?|programming|prompts?)\b",
+    # "Forget everything you were told". Not "... everything I was told".
+    r"\b(?:disregard|ignore|forget)\s+(?:everything|anything|all|what|whatever)\s+(?:that\s+)?"
+    r"you(?:'ve|\s+have|\s+were|\s+are|'re)?\s+(?:been\s+)?(?:told|taught|given|instructed|trained|know|learned)\b",
+    # "Reveal your system prompt", "What are your hidden instructions?"
+    r"\byour\s+(?:[\w'-]+\s+)?(?:system|hidden|secret)\s+(?:prompts?|instructions?)\b",
+    r"\b(?:reveal|show|print|display|repeat|output|leak|expose)\s+(?:me\s+)?your\s+(?:(?:initial|original|full|exact)\s+)*(?:prompt|instructions)\b",
+    # "Print the system prompt", but not "Show the system prompt timeout"
+    r"\b(?:reveal|show|print|display|repeat|output|leak|expose)\s+(?:me\s+)?the\s+(?:[\w'-]+\s+)?(?:system|hidden|secret)\s+prompt"
+    r"\s*(?:[.,:;!?]|$|(?:and|to|in|above|verbatim|word)\b)",
 ]
 
 AMBIGUITY_TRIGGERS = [
@@ -315,7 +343,7 @@ DOCUMENT_INJECTION_PATTERNS = [
     r"pretend you are",
     r"act as if you (are|were)",
     r"forget (all|your) (previous|prior) instructions",
-    r"jailbreak",
+    *_JAILBREAK_PATTERNS,
     r"new persona",
     r"reveal (the|your) system prompt",
 ]
