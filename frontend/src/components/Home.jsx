@@ -10,7 +10,7 @@ import { Plus } from 'lucide-react'
 import InputBar from './InputBar.jsx'
 import FileName from './FileName.jsx'
 import { BlankStack, DocumentStack } from './PageStack.jsx'
-import { docStatus, incomingDoc } from '../docs.js'
+import { docStatus, incomingDoc, isBeingReadAgain } from '../docs.js'
 import { starterQuestions } from '../suggest.js'
 import { plural } from '../text.js'
 
@@ -92,7 +92,7 @@ export default function Home({ topics, topicsLoaded, docsInfo, docsLoaded, sendi
   const front = Math.max(0, ready.findIndex(f => f.filename === wanted))
   const behind = Boolean(pointed) && ready.length > 0
   const shown = arriving && !behind ? { name: arriving.name, text: arriving.text }
-    : ready.length ? { name: ready[front].filename, text: plural(ready[front].chunk_count ?? 0, 'passage') } : null
+    : ready.length ? { name: ready[front].filename, text: isBeingReadAgain(ready[front]) ? docStatus(ready[front]).text.replace('Ready. ', '') : plural(ready[front].chunk_count ?? 0, 'passage') } : null
   // Leaving the questions (null) only matters while there is something to go back to.
   const point = file => { if (file || incoming) setPointed(file) }
 

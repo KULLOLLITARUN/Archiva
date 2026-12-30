@@ -15,13 +15,14 @@ const MAX_SHEETS = 5   // deeper ones would be hidden anyway
 
 const at = k => ({ '--k': k, zIndex: MAX_SHEETS + 1 - k })
 
-function Page({ file }) {
+function Page({ file, light = false }) {
   const { title, paragraphs } = pageOf(file.preview)
   return (
     <div className="face">
       <span className="fname"><FileName>{file.filename}</FileName></span>
       {title && <b className="title">{title}</b>}
       {paragraphs.map((p, i) => <p key={i}>{p}</p>)}
+      {light && <div className="light" />}
     </div>
   )
 }
@@ -44,48 +45,70 @@ function Lines() {
   )
 }
 
+/** The page that was being read before `page`, once the server is past it; else 0. */
+function useTurned(page) {
+  const seen = useRef({ page, turned: 0 })
+  if (seen.current.page !== page) seen.current = { page, turned: page > seen.current.page ? seen.current.page : 0 }
+  return seen.current.turned
+}
+
+function TurnedSheet({ name }) {
+  return (
+    <div className="sheet turned" style={{ ...at(0), zIndex: MAX_SHEETS + 2 }}>
+      <div className="face"><span className="fname"><FileName>{name}</FileName></span><Lines /></div>
+    </div>
+  )
+}
+
+/** A document in the library. A PDF read a second time, in detail, moves like one being read. */
+function DocSheet({ file, k }) {
+  const reading = k === 0 && file.reread?.state === 'reading'
+  const turned = useTurned(reading && file.reread.progress ? file.reread.progress[0] + 1 : 0)
+  return (
+    <>
+      <div className={`sheet${reading ? ' is-reading front' : ''}`} style={at(k)}><Page file={file} light={reading} /></div>
+      {reading && turned > 0 && <TurnedSheet key={turned} name={file.filename} />}
+    </>
+  )
+}
+
 /**
  * The document on its way in (see incomingDoc in docs.js). It lands on the
  * stack, lifts gently while it waits, and is read under a moving light. The
  * page turns when the server says it has gone on to the next one.
  */
 function IncomingSheets({ doc, k }) {
-  const seen = useRef({ page: doc.page, turned: 0 })
-  if (seen.current.page !== doc.page) {
-    seen.current = { page: doc.page, turned: doc.page > seen.current.page ? seen.current.page : 0 }
-  }
-  const { turned } = seen.current
+  const turned = useTurned(doc.page)
   const name = <span className="fname"><FileName>{doc.name}</FileName></span>
   return (
     <>
       <div className={`sheet incoming is-${doc.state}${k ? '' : ' front'}`} style={at(k)}>
         <div className="face" key={doc.page}>{name}<Lines /><div className="light" /></div>
       </div>
-      {turned > 0 && k === 0 && (
-        <div key={turned} className="sheet turned" style={{ ...at(0), zIndex: MAX_SHEETS + 2 }}>
-          <div className="face">{name}<Lines /></div>
-        </div>
-      )}
+      {turned > 0 && k === 0 && <TurnedSheet key={turned} name={doc.name} />}
     </>
   )
 }
 
 /**
  * One sheet per document, `front` first and the rest behind it in library order.
- * `incoming` lies on top of them, or at the back while `behind`; with no
- * documents yet there are blank sheets under it.
+ * `incoming` lies on top of them, or at the back while `behind`. Blank sheets
+ * fill up a small library's stack, so one long document isn't a single page.
  */
 export function DocumentStack({ files, front, incoming = null, behind = false }) {
   const on = incoming && !behind ? 1 : 0
+  const used = files.length + (incoming ? 1 : 0)
+  const more = incoming ? MAX_SHEETS : files.reduce((n, f) => n + (f.chunk_count || 1), 0)
+  const blanks = Math.max(0, Math.min(MAX_SHEETS, more) - used)
   return (
     <div className="stack" aria-hidden="true">
       {incoming && <IncomingSheets key={incoming.name} doc={incoming} k={on ? 0 : Math.min(files.length, MAX_SHEETS - 1)} />}
-      {incoming && !files.length && Array.from({ length: MAX_SHEETS - 1 }, (_, i) => (
-        <div key={i} className="sheet" style={at(i + 1)}><div className="face" /></div>
+      {Array.from({ length: blanks }, (_, i) => (
+        <div key={i} className="sheet" style={at(used + i)}><div className="face" /></div>
       ))}
       {files.map((f, i) => {
         const k = (i - front + files.length) % files.length + on
-        return k < MAX_SHEETS && <div key={f.file_id} className="sheet" style={at(k)}><Page file={f} /></div>
+        return k < MAX_SHEETS && <DocSheet key={f.file_id} file={f} k={k} />
       })}
     </div>
   )

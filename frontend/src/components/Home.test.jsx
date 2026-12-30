@@ -127,6 +127,25 @@ describe('Home', () => {
       expect(caption(view)).toBe('scan.pdfReading page 1 of 3')
     })
 
+    it('keeps moving while a ready PDF is read in detail, and stops when that ends', () => {
+      const pdf = (state, progress) => ({ docsInfo: library([doc('p1', 'book.pdf', { chunk_count: 855, reread: { state, progress } })]) })
+      const view = home(pdf('reading', [40, 200]))
+      expect(caption(view).replace(/\u00a0/g, ' ')).toBe('book.pdfDetailed reading: 40 of 200 pages')
+      expect(front(view).querySelector('.light')).not.toBeNull()
+      expect(front(view)).toHaveTextContent('First line of book.pdf.')
+      expect(view.container.querySelector('.turned')).toBeNull()
+      again(view, pdf('reading', [41, 200]))
+      expect(view.container.querySelector('.turned')).not.toBeNull()
+      again(view, pdf('done', null))
+      expect(view.container.querySelector('.turned, .light')).toBeNull()
+      expect(caption(view)).toBe('book.pdf855 passages')
+    })
+
+    it('shows a long document as a stack, and a one-passage one as a page', () => {
+      const sheets = n => { const v = home({ docsInfo: library([doc('p1', 'a.pdf', { chunk_count: n })]) }); const c = v.container.querySelectorAll('.sheet').length; v.unmount(); return c }
+      expect([sheets(855), sheets(2), sheets(1)]).toEqual([5, 2, 1])
+    })
+
     it('stays, greyed, with the reason when it is the only one and can’t be read', () => {
       const view = home({ docsInfo: library([scan({ status: 'failed', message: 'OCR found no readable text' })]) })
       expect(caption(view)).toBe('scan.pdfOCR found no readable text')
