@@ -26,7 +26,7 @@ import re
 from typing import Dict, List, Optional, Set, Tuple
 
 from config import GROQ_STRONG, MIN_OVERLAP_RATIO, STOPWORDS
-from agents.table_lookup import asked_difference, asked_pair, confirmed_by_row, numbers_from_another_row, numbers_from_another_year
+from agents.table_lookup import asked_difference, asked_pair, asked_rows, confirmed_by_row, numbers_from_another_row, numbers_from_another_year
 
 # ── Named constants ────────────────────────────────────────────────────────────
 
@@ -405,11 +405,14 @@ def without_checked_sums(text: str, source: str, question: str = "") -> str:
     support $8,000)" is not in the source. _numbers_are_grounded() accepts any
     sum of the source's numbers, which is enough to show an answer but not to
     call it checked, so here the numbers must be known: shown beside the total,
-    all those of one source sentence, or the two table values the question adds.
+    all those of one source sentence, or the table values the question adds: two
+    columns of one row (asked_pair) or one column of several rows (asked_rows).
     """
     found = _numbers_with_context(text, source)
     is_total = _TOTAL_WORD_RE.search(question) or _TOTAL_WORD_RE.search(text)
-    pair = asked_pair(question, source) if _TOTAL_WORD_RE.search(question) else None
+    asked_for = []
+    if _TOTAL_WORD_RE.search(question):
+        asked_for = [sum(values) for values in (asked_pair(question, source), asked_rows(question, source)) if values]
     spans = []
     for i, (match, value, percent, known) in enumerate(found):
         if value is None or known:
@@ -420,7 +423,7 @@ def without_checked_sums(text: str, source: str, question: str = "") -> str:
         shown += [[(v, p) for v, p in side if v not in _YEAR_VALUE] for side in shown]
         if (
             any(_adds_up(value, percent, side) for side in shown)
-            or (not percent and pair and math.isclose(sum(pair), value, rel_tol=1e-9, abs_tol=1e-6))
+            or (not percent and any(math.isclose(total, value, rel_tol=1e-9, abs_tol=1e-6) for total in asked_for))
             or (not percent and is_total and _sentence_adds_up(value, source, text))
         ):
             spans.append(match.span())

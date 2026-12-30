@@ -84,3 +84,80 @@ STATES = "State=Vermont, Births 2024=5039, Deaths 2024=6762, Moves 2024=511\nSta
 ])
 def test_the_total_of_two_columns_the_question_names(question, answer, flagged):
     assert _flagged(answer, question, STATES) is flagged
+
+
+# ── One column of several rows (live test, 30 December 2026) ──────────────────
+
+EQUIPMENT = "\n".join((
+    "Equipment=Label printer, Location=Pune, India, Yearly cost=$1,240",
+    "Equipment=Floor scanner, Location=Oslo, Norway, Yearly cost=$2,385",
+    "Equipment=Pallet wrapper, Location=Rome, Italy, Yearly cost=$12,150",
+))
+TOGETHER = "What do the label printer and the floor scanner cost together per year?"
+
+
+def _sum_flagged(question, total, source=EQUIPMENT):
+    return _flagged(f"Together that is {total}. [Source: equipment.pdf, page 1]", question, source)
+
+
+@pytest.mark.parametrize("question, total", [
+    (TOGETHER, "$3,625"),
+    ("What is the total yearly cost of the label printer and the floor scanner?", "$3,625"),
+    ("What is the total annual cost of the floor scanner plus the label printer?", "$3,625"),
+    ("How much do the label printer and the floor scanner cost in total?", "$3,625"),
+    ("What do the label printer, the floor scanner and the pallet wrapper cost together?", "$15,775"),
+])
+def test_the_total_of_rows_the_question_names(question, total):
+    assert not _sum_flagged(question, total)
+    assert _sum_flagged(question, "$3,626")
+    assert _sum_flagged(question, "$14,535")          # the wrong pair of rows
+
+
+@pytest.mark.parametrize("question", [
+    "What do the label printer and the floor scanner cost together per month?",
+    "What do the label printer and the floor scanner cost together over 3 years?",
+    "What do the label printer, the floor scanner and the coffee machine cost together?",
+    "What do the coffee machine, the label printer and the floor scanner cost together?",
+    "What do the label printer and the coffee machine and the floor scanner cost together?",
+    "What do the label printer and the floor scanner cost together, including tax?",
+    "What do the label printer and the floor scanner cost together with the coffee machine?",
+    "What do the label printer and the floor scanner weigh together?",
+    "What is the total difference in cost between the label printer and the floor scanner?",
+    "How much do the label printer and the floor scanner cost?",
+])
+def test_a_total_that_may_mean_something_else_is_still_flagged(question):
+    assert _sum_flagged(question, "$3,625")
+
+
+@pytest.mark.parametrize("source", [
+    EQUIPMENT + "\nEquipment=Label printer, Location=Lima, Peru, Yearly cost=$990",       # which printer?
+    EQUIPMENT.replace("$2,385", "\u20ac2,385"),                                              # two currencies
+    EQUIPMENT.replace("$2,385", "about 2,385"),
+    EQUIPMENT.replace("Oslo, Norway, Yearly cost", "Oslo, Norway, Purchase cost"),        # two tables
+])
+def test_rows_that_cannot_be_added_are_still_flagged(source):
+    assert _sum_flagged(TOGETHER, "$3,625", source)
+
+
+def test_a_row_name_inside_another_is_not_that_row():
+    births = "State=Virginia, Births=95000\nState=West Virginia, Births=17000\nState=Ohio, Births=126000"
+    question = "How many births did West Virginia and Ohio have in total?"
+    assert not _sum_flagged(question, "143,000", births)
+    assert _sum_flagged(question, "221,000", births)          # Virginia and Ohio
+    assert not _sum_flagged("How many births did Virginia and West Virginia have in total?", "112,000", births)
+
+
+def test_two_columns_of_one_row_with_dollar_signs_and_commas():
+    source = "Site=Pune, Country=India, Asia, Rent=$1,240, Power=$2,385\nSite=Oslo, Country=Norway, Rent=$9,000, Power=$8,000"
+    question = "What are the rent and power of the Pune site in total?"
+    assert not _sum_flagged(question, "$3,625", source)
+    assert _sum_flagged(question, "$17,000", source)
+
+
+def test_long_lines_are_read_quickly():
+    import time
+    from agents.table_lookup import asked_rows
+    started = time.perf_counter()
+    for line in ("a, " * 40000, "a=" * 40000, "a=1, " * 20000, " " * 60000, "a |" * 30000):
+        asked_rows(TOGETHER, line)
+    assert time.perf_counter() - started < 3
