@@ -207,7 +207,25 @@ def confirmed_by_row(question: str, claims: str, texts: List[str]) -> bool:
 
 
 # "State=Vermont, Births 2024=5039, Deaths 2024=6762": how CSV, DOCX and PDF rows are stored.
-_CELL_RE = re.compile(r"([^=,|\n]+)=([^=,|\n]*)")
+# A comma only ends a cell if another "name=" follows: not in "Pune, India" or "$1,240".
+_CELL_END_RE = re.compile(r"\||,\s(?=[^=,|\n]+=)")
+_AMOUNT_RE = re.compile(r"([$\u20ac\u00a3\u20b9]?)\s*(-?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?)")
+
+
+def _cells(line: str) -> Tuple[Tuple[str, str], ...]:
+    """((column, value), ...) of a stored table row."""
+    pairs = (cell.partition("=") for cell in _CELL_END_RE.split(line))
+    return tuple((name.strip(), value.strip()) for name, equals, value in pairs if equals and name.strip())
+
+
+def _amount(value: str) -> Optional[Tuple[str, float]]:
+    """(currency sign or "", number), or None if *value* is anything else."""
+    match = _AMOUNT_RE.fullmatch(value)
+    return (match.group(1), float(match.group(2).replace(",", ""))) if match else None
+
+
+def _is_name(text: str) -> bool:
+    return re.search(r"[^\W\d_]", text) is not None
 
 
 def asked_pair(question: str, source: str) -> Optional[Tuple[float, float]]:
@@ -224,13 +242,11 @@ def asked_pair(question: str, source: str) -> Optional[Tuple[float, float]]:
     asked_words = set(re.findall(r"\w+", asked))
     rows: Dict[str, Set[Tuple[Tuple[str, str], ...]]] = {}
     for line in source.lower().splitlines():
-        if "=" not in line:
-            continue
-        cells = tuple((k.strip(), v.strip()) for k, v in _CELL_RE.findall(line))
+        cells = _cells(line)
         if len(cells) < 3:
             continue
         label = cells[0][1]
-        if re.search(r"[^\W\d_]", label) and re.search(rf"(?<!\w){re.escape(label)}(?!\w)", asked):
+        if _is_name(label) and re.search(rf"(?<!\w){re.escape(label)}(?!\w)", asked):
             rows.setdefault(label, set()).add(cells)
     # "West Virginia" in the question is not about the row for Virginia.
     labels = [a for a in rows if not any(a != b and a in b for b in rows)]
@@ -241,10 +257,89 @@ def asked_pair(question: str, source: str) -> Optional[Tuple[float, float]]:
     for name, value in next(iter(rows[labels[0]]))[1:]:
         words = set(re.findall(r"\w+", name))
         if words and words <= asked_words:
-            if not re.fullmatch(r"-?\d+(?:\.\d+)?", value):
+            amount = _amount(value)
+            if amount is None:
                 return None
-            values.append(float(value))
-    return (values[0], values[1]) if len(values) == 2 else None
+            values.append(amount)
+    if len(values) != 2 or values[0][0] != values[1][0]:
+        return None
+    return values[0][1], values[1][1]
+
+
+_PERIODS = {
+    "day": "day", "daily": "day", "week": "week", "weekly": "week",
+    "month": "month", "monthly": "month", "quarter": "quarter", "quarterly": "quarter",
+    "year": "year", "yearly": "year", "annual": "year", "annually": "year", "annum": "year",
+}
+# Between two of the rows a question adds up, only these.
+_LINK_WORDS = {"and", "plus", "the", "a", "an", "of", "for", "our", "both"}
+# Another item, or a condition, beside the rows that were found: "... and the coffee machine".
+_MORE_BEFORE_RE = re.compile(r"(?:,|&|\+|\b(?:and|plus))\s*(?:the|a|an|our)?\s*$")
+_MORE_AFTER_RE = re.compile(r"\s*,?\s*(?:&|\+|(?:and|or|plus|as well)\b)")
+# Another calculation, or a condition the table's figures may not meet.
+_NOT_A_SUM_RE = re.compile(
+    r"\b(?:differ\w*|more|less|fewer|than|compar\w*|average|mean|twice|double|times|half"
+    r"|with|without|except\w*|exclud\w*|includ\w*|minus|after|before)\b")
+
+
+def asked_rows(question: str, source: str) -> Optional[List[float]]:
+    """
+    The values the question adds up over two or more rows of a table, or None
+    unless there is only one way to read the question.
+
+    "What do the label printer and the floor scanner cost together per year?"
+    names two rows by their first cell and one column, "Yearly cost".
+    """
+    asked = question.lower()
+    if _NOT_A_SUM_RE.search(asked):
+        return None
+
+    rows: Dict[str, Set[Tuple[Tuple[str, str], ...]]] = {}
+    for line in source.lower().splitlines():
+        cells = _cells(line)
+        if len(cells) >= 2 and _is_name(cells[0][1]):
+            rows.setdefault(cells[0][1], set()).add(cells)
+
+    # Longest first, and blanked once found: "West Virginia" doesn't also name Virginia.
+    rest, places = asked, []
+    for label in sorted(rows, key=len, reverse=True):
+        match = re.search(rf"(?<!\w){re.escape(label)}(?!\w)", rest)
+        if match:
+            places.append((match.start(), match.end(), label))
+            rest = rest[:match.start()] + "\0" * len(label) + rest[match.end():]
+    places.sort()
+    if len(places) < 2 or any(len(rows[label]) != 1 for _, _, label in places):
+        return None
+
+    # An item the table doesn't have would be missing from the sum.
+    for (_, end, _), (start, _, _) in zip(places, places[1:]):
+        if not set(re.findall(r"\w+", rest[end:start])) <= _LINK_WORDS:
+            return None
+    if _MORE_BEFORE_RE.search(rest[:places[0][0]]) or _MORE_AFTER_RE.match(rest[places[-1][1]:]):
+        return None
+
+    named = [dict(next(iter(rows[label]))[1:]) for _, _, label in places]
+    if any(set(row) != set(named[0]) for row in named):
+        return None      # rows of different tables
+
+    asked_words = {_PERIODS.get(w, w) for w in re.findall(r"\w+", rest)}
+    amounts = {name: [_amount(row[name]) for row in named] for name in named[0]}
+    amounts = {name: found for name, found in amounts.items() if None not in found}
+    words = {name: {_PERIODS.get(w, w) for w in re.findall(r"\w+", name)} for name in amounts}
+    columns = [name for name in amounts if words[name] and words[name] <= asked_words]
+    if not columns and len(amounts) == 1:
+        # The only figure there is, if the question calls it by part of its name.
+        columns = [name for name in amounts if (words[name] & asked_words) - set(_PERIODS.values()) - _LINK_WORDS]
+    if len(columns) != 1:
+        return None
+
+    # "per month" of a yearly cost, or "over 3 years", is another sum.
+    column = words[columns[0]]
+    if any((w in _PERIODS.values() or w[0].isdigit()) and w not in column for w in asked_words):
+        return None
+    if len({sign for sign, _ in amounts[columns[0]]}) != 1:
+        return None
+    return [value for _, value in amounts[columns[0]]]
 
 
 def asked_difference(question: str, source: str) -> Optional[float]:
