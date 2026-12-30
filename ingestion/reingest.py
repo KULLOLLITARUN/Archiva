@@ -48,9 +48,9 @@ def reprocess_file(path: str, file_id: str, filename: str, file_type: str) -> Li
 def refresh_all_from_disk(store, dir_path: str) -> Dict:
     """
     Re-parse + re-chunk every active file in *store* from its persisted copy
-    on disk, replacing its chunks in place. Files with no persisted copy
-    (e.g. uploaded before this feature existed) are skipped and reported,
-    not treated as an error.
+    on disk, replacing its chunks in place. Skipped and reported, with their
+    text left as it is: files with no persisted copy (e.g. uploaded before this
+    feature existed), scans, and files that can't be read or don't fit.
 
     Returns: {"refreshed": [...filenames], "skipped": [...filenames]}
     """
@@ -61,6 +61,13 @@ def refresh_all_from_disk(store, dir_path: str) -> Dict:
         filename = record["filename"]
         file_type = record["file_type"]
         path = persisted_path(dir_path, file_id, file_type)
+
+        # The text of a scan came from OCR, which this doesn't run: reading the
+        # file again finds nothing, or only a stray page number.
+        if record.get("ocr"):
+            print(f"  [INFO]  [reingest] Kept the OCR text of {filename!r}")
+            skipped.append(filename)
+            continue
 
         if not os.path.exists(path):
             skipped.append(filename)
@@ -73,18 +80,18 @@ def refresh_all_from_disk(store, dir_path: str) -> Dict:
             skipped.append(filename)
             continue
 
-        content_hash = record["hash"]
-        store.delete_file(file_id)
-        store.add_file(
-            file_id=file_id,
-            filename=filename,
-            content_hash=content_hash,
-            chunks=new_chunks,
-            file_type=file_type,
-            # This was the quick reading. A file Docling had read (or was to
-            # read) goes back in its queue instead of staying downgraded.
-            reread="waiting" if record.get("reread") else None,
-        )
+        # Never swap readable text for nothing. replace_chunks() changes nothing
+        # if the library has no room; deleting the file first would lose it.
+        new_chunks = [c for c in new_chunks if c.get("text", "").strip()]
+        if not new_chunks or not store.replace_chunks(file_id, new_chunks):
+            why = "no room in the library" if new_chunks else "no readable text found"
+            print(f"  [WARN]  [reingest] Kept {filename!r} as it was: {why}")
+            skipped.append(filename)
+            continue
+
+        # This was the quick reading. A file Docling had read (or was to read)
+        # goes back in its queue instead of staying downgraded.
+        record["reread"] = "waiting" if record.get("reread") else None
         refreshed.append(filename)
 
     return {"refreshed": refreshed, "skipped": skipped}

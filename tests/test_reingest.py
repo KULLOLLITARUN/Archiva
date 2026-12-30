@@ -102,3 +102,41 @@ def test_refresh_sends_a_file_docling_had_read_back_to_docling(tmp_path, before,
     store.files["f1"]["reread"] = before
     refresh_all_from_disk(store, str(tmp_path))
     assert store.files["f1"]["reread"] == after
+
+
+# ── Nothing is lost ───────────────────────────────────────────────────────────
+
+def _state(store):
+    return dict(store.files["f1"]), [c["text"] for c in store.chunks], dict(store.file_hash_map)
+
+
+@pytest.mark.parametrize("on_disk, ocr", [
+    (b"7", True),           # a scan whose only real text is a page number
+    (b"  \n ", False),      # nothing readable any more
+])
+def test_refresh_never_swaps_readable_text_for_less(tmp_path, on_disk, ocr):
+    save_uploaded_file(on_disk, "f1", "txt", str(tmp_path))
+    store = _seed_store("f1", "doc.txt", SAMPLE)
+    store.files["f1"]["ocr"] = ocr
+    before = _state(store)
+    assert refresh_all_from_disk(store, str(tmp_path)) == {"refreshed": [], "skipped": ["doc.txt"]}
+    assert _state(store) == before
+
+
+def test_refresh_keeps_a_file_when_the_library_is_full(tmp_path, monkeypatch):
+    save_uploaded_file(SAMPLE, "f1", "txt", str(tmp_path))
+    store = _seed_store("f1", "doc.txt", SAMPLE)
+    before = _state(store)
+    monkeypatch.setattr(store_module, "MAX_TOTAL_CHUNKS", 0)
+    assert refresh_all_from_disk(store, str(tmp_path))["skipped"] == ["doc.txt"]
+    assert _state(store) == before
+
+
+def test_refresh_reads_the_saved_copy_and_keeps_the_upload_date(tmp_path):
+    save_uploaded_file(b"Kilo lima mike november oscar papa quebec romeo.", "f1", "txt", str(tmp_path))
+    store = _seed_store("f1", "doc.txt", SAMPLE)
+    store.files["f1"]["uploaded_at"] = "2026-01-02T03:04:05+00:00"
+    assert refresh_all_from_disk(store, str(tmp_path))["refreshed"] == ["doc.txt"]
+    assert "Kilo" in store.chunks[0]["text"] and "Alpha" not in store.chunks[0]["text"]
+    assert store.files["f1"]["uploaded_at"] == "2026-01-02T03:04:05+00:00"
+    assert store.files["f1"]["chunk_count"] == len(store.chunks)
