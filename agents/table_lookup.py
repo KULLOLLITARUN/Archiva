@@ -204,3 +204,43 @@ def confirmed_by_row(question: str, claims: str, texts: List[str]) -> bool:
     if not asked and any(len(years) > 1 for years in title_years.values()):
         return False        # one table per year, and the question doesn't say which
     return stated <= _numbers("\n".join(values))
+
+
+# "State=Vermont, Births 2024=5039, Deaths 2024=6762": how CSV, DOCX and PDF rows are stored.
+_CELL_RE = re.compile(r"([^=,|\n]+)=([^=,|\n]*)")
+
+
+def asked_difference(question: str, source: str) -> Optional[float]:
+    """
+    The difference between the two numbers the question compares, worked out
+    from the table, or None unless there is only one way to read the question.
+
+    "How many more deaths than births did Vermont have in 2024?" names one row
+    (by its first cell) and exactly two of its columns, "Births 2024" and
+    "Deaths 2024". Models often give the right result without the numbers behind
+    it, so there is nothing in the answer to check it against. Which of the two
+    is larger is not checked.
+    """
+    asked = question.lower()
+    asked_words = set(re.findall(r"\w+", asked))
+    rows: Dict[str, Set[Tuple[Tuple[str, str], ...]]] = {}
+    for line in source.lower().splitlines():
+        cells = tuple((k.strip(), v.strip()) for k, v in _CELL_RE.findall(line))
+        if len(cells) < 3:
+            continue
+        label = cells[0][1]
+        if re.search(r"[^\W\d_]", label) and re.search(rf"(?<!\w){re.escape(label)}(?!\w)", asked):
+            rows.setdefault(label, set()).add(cells)
+    # "West Virginia" in the question is not about the row for Virginia.
+    labels = [a for a in rows if not any(a != b and a in b for b in rows)]
+    if len(labels) != 1 or len(rows[labels[0]]) != 1:
+        return None
+
+    values = []
+    for name, value in next(iter(rows[labels[0]]))[1:]:
+        words = set(re.findall(r"\w+", name))
+        if words and words <= asked_words:
+            if not re.fullmatch(r"-?\d+(?:\.\d+)?", value):
+                return None
+            values.append(float(value))
+    return abs(values[0] - values[1]) if len(values) == 2 else None
