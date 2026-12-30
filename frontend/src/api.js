@@ -31,9 +31,20 @@ export async function waitForBackend(maxWaitMs = 60_000, intervalMs = 1_500) {
   return false
 }
 
+/** False when Archiva's server doesn't answer at all. */
+async function serverAnswers() {
+  try {
+    return (await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(3_000) })).ok
+  } catch {
+    return false
+  }
+}
+
 // ── Chat SSE stream ────────────────────────────────────────────────────────────
 
+/** onError(message, { unreachable }): `unreachable` when the server isn't answering. */
 export async function streamChat({ message, session_id, onToken, onDone, onError }) {
+  let explained = false
   try {
     const res = await fetch(`${BASE}/chat/stream`, {
       method: 'POST',
@@ -42,6 +53,7 @@ export async function streamChat({ message, session_id, onToken, onDone, onError
     })
     if (!res.ok) {
       const err = await res.json().catch(() => ({}))
+      explained = Boolean(err.detail)
       throw new Error(err.detail || `HTTP ${res.status}`)
     }
     const reader  = res.body.getReader()
@@ -64,7 +76,9 @@ export async function streamChat({ message, session_id, onToken, onDone, onError
       }
     }
   } catch (err) {
-    onError(err.message)
+    // The status alone can't tell: with the backend off, the dev proxy replies
+    // 500 with an empty body, much like a crash inside a running backend.
+    onError(err.message, { unreachable: !explained && !(await serverAnswers()) })
   }
 }
 

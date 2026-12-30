@@ -70,6 +70,19 @@ def client(monkeypatch, tmp_path):
     _truncate_tables()
 
 
+@pytest.mark.parametrize("name, content, says", [
+    ("empty.txt", b"", "The file is empty."),
+    ("blank.txt", b" \n\n ", "The file is empty."),
+    ("photo.html", b"<html><body><img src='a.png'></body></html>", "Text inside pictures can't be read"),
+])
+def test_a_file_without_text_gets_a_reason_that_fits_it(client, name, content, says):
+    # An empty .txt used to be told to convert its scanned PDF.
+    body = client.post("/upload", files={"file": (name, content)}).json()
+    assert body["status"] == "error"
+    assert says in body["message"]
+    assert "scanned" not in body["message"].lower()
+
+
 @pytest.fixture()
 def people():
     with ThreadPoolExecutor(4) as pool:

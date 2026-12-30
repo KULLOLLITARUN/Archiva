@@ -117,6 +117,35 @@ describe('streamChat', () => {
   })
 })
 
+describe('streamChat: is the server there at all?', () => {
+  // `chat` and `health` are what each address gives; an Error means no connection.
+  const failWith = async (chat, health) => {
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      const reply = String(url).endsWith('/health') ? health : chat
+      if (reply instanceof Error) throw reply
+      return reply
+    }))
+    const onError = vi.fn()
+    await streamChat({ message: 'hi', session_id: 's1', onToken: () => {}, onDone: () => {}, onError })
+    expect(onError).toHaveBeenCalledTimes(1)
+    return onError.mock.calls[0][1].unreachable
+  }
+  const empty500 = { ok: false, status: 500, json: async () => { throw new SyntaxError('empty body') } }
+
+  it('no connection', async () => {
+    expect(await failWith(new TypeError('Failed to fetch'), new TypeError('Failed to fetch'))).toBe(true)
+  })
+  it('the dev proxy answering 500 for a backend that is off', async () => {
+    expect(await failWith(empty500, empty500)).toBe(true)
+  })
+  it('a crash inside a running backend is not "unreachable"', async () => {
+    expect(await failWith(empty500, { ok: true })).toBe(false)
+  })
+  it('a reason given by the backend settles it', async () => {
+    expect(await failWith({ ok: false, status: 429, json: async () => ({ detail: 'slow down' }) }, empty500)).toBe(false)
+  })
+})
+
 // ── apiGetSuggestions ──────────────────────────────────────────────────────────
 
 describe('apiGetSuggestions', () => {

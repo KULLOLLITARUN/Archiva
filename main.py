@@ -590,15 +590,18 @@ async def upload_file(
         # inside this request, so queue it as a background job instead.
         if ext == ".pdf" and ocr_jobs.ocr_ready():
             return _queue_ocr_job(content, file_id, filename, file_type, content_hash)
-        hint = (
-            " This looks like a scanned PDF, but OCR is unavailable "
-            "(install rapidocr-onnxruntime and pypdfium2, or set OCR_ENABLED=true)."
-            if ext == ".pdf" else
-            " If this is a scanned PDF/image, convert it to searchable PDF/text."
-        )
+        if not content.strip():
+            message = "The file is empty."
+        elif ext == ".pdf":
+            message = ("No readable text extracted. This looks like a scanned PDF, but OCR is unavailable "
+                       "(install rapidocr-onnxruntime and pypdfium2, or set OCR_ENABLED=true).")
+        elif ext in (".docx", ".html", ".htm"):
+            message = "No readable text extracted. Text inside pictures can't be read from this type of file."
+        else:
+            message = "No readable text extracted."
         return UploadResponse(filename=filename, file_id="", chunk_count=0,
                               status="error",
-                              message="No readable text extracted." + hint)
+                              message=message)
 
     # The document is in memory from add_file() and in Postgres a few awaits
     # later: a reload from Postgres in between would drop it again.

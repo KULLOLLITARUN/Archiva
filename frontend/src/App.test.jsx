@@ -86,6 +86,18 @@ describe('App', () => {
     expect(api.streamChat).toHaveBeenCalledTimes(2)
   })
 
+  it.each([
+    [{ unreachable: true }, /server isn’t answering/],
+    [{ unreachable: false }, /Something went wrong/],
+  ])('says whether the server is there when a question fails: %o', async (info, text) => {
+    render(<App />)
+    const box = await screen.findByRole('textbox')
+    fireEvent.change(box, { target: { value: 'How much leave?' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    act(() => api.streamChat.mock.lastCall[0].onError('HTTP 500', info))
+    expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
   it('uses the library to choose questions on the home page and passages in a conversation', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'vendors.txt' }))

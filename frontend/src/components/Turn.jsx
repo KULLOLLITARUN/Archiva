@@ -73,6 +73,13 @@ function Checks({ ev, passed, onShowSource }) {
   )
 }
 
+// The backend's messages also stand alone (API, export), so they open with "No
+// answer was generated:". Here the bold "No answer." has just said that.
+function withoutLeadIn(content) {
+  const rest = content.replace(/^No answer was generated:\s*/, '')
+  return rest.charAt(0).toUpperCase() + rest.slice(1)
+}
+
 function Answer({ message, docCount, sourceShown, onSelect, onCite }) {
   const { id, content, sources = [], streaming } = message
   const ev = useMemo(() => (streaming ? null : buildEvidence(message)), [message, streaming])
@@ -89,7 +96,7 @@ function Answer({ message, docCount, sourceShown, onSelect, onCite }) {
     )
   }
   if (ev?.kind === 'error') {
-    return <div className="body"><p><strong>No answer.</strong> {content}</p></div>
+    return <div className="body"><p><strong>No answer.</strong> {withoutLeadIn(content)}</p></div>
   }
 
   const onClick = e => {

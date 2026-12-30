@@ -38,10 +38,19 @@ const STOP = new Set(('the a an and or of to in on for is are was were be been b
 const words = text => new Set(
   (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => w.length > 2 && !STOP.has(w)),
 )
-const norm = q => q.trim().toLowerCase().replace(/\s+/g, ' ')
+
+// A question reduced to what tells it apart, so "In which city is the pallet
+// wrapper?" and "...located?" count as one. Word order, numbers and the question
+// word stay: "When was it signed?" and "Who signed it?" are different questions.
+const FILLER = new Set(['the', 'a', 'an', 'is', 'are', 'in', 'at', 'located', 'situated'])
+const norm = q => {
+  const all = q.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []
+  return all.filter(w => !FILLER.has(w)).map(w => (w === 'which' ? 'what' : w)).join(' ')
+}
 
 /**
- * "Ask next": up to `n` questions not yet asked in this conversation, the ones
+ * "Ask next": up to `n` questions not yet asked in this conversation (in the
+ * same or nearly the same words), the ones
  * sharing most words with the last question and answer first, and at most
  * `perTopic` from one topic so the list isn't three rewordings of one thing.
  */
