@@ -30,6 +30,7 @@
 import { maskModel } from './brand.js'
 import { TAG_RE } from './citations.js'
 import { fileType } from './docs.js'
+import { STOP, WORD_RE, norm, plain } from './text.js'
 
 export { fileType }
 
@@ -322,18 +323,6 @@ export function verdict(m, ev) {
 // mark the passage words that also appear in the answer. Single words only
 // count when they're distinctive (numbers, acronyms, long non-stopwords); common
 // words only count as part of a run of two or more shared words.
-
-const STOP = new Set(('the a an and or of to in on for is are was were be been by with as at from that this these those it its ' +
-  'into than then there their they them which who whom what when where how why not no but if so such can could should would ' +
-  'will may might must do does did has have had also each any all more most other some only same very just about over under ' +
-  'source page document').split(' '))
-
-const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}@._'-]*[\p{L}\p{N}]|[\p{L}\p{N}]/gu
-// "U.S." is "US", but the point in a number counts: 2.5 is not 25.
-const norm = w => w.toLowerCase().replace(/(?<!\d)\.|\.(?!\d)/g, '')
-// Models write "Build-Clone-1" with look-alike hyphens, spaces and quotes, which
-// the document doesn't. One character for one, so positions still fit the text.
-const plain = t => t.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u00a0\u2002-\u200a\u202f\u3000]/g, ' ').replace(/\u2019/g, "'")
 
 export function highlight(text, answer) {
   // File names in the citations aren't something the answer states.
