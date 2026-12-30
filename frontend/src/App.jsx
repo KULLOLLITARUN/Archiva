@@ -43,7 +43,7 @@ export default function App() {
   // empty before it knows.
   const [docsLoaded,   setDocsLoaded]  = useState(false)
   const [dynTopics,    setDynTopics]   = useState([])
-  // False until /suggestions first answers, so Home can say "finding
+  // False while /suggestions is being asked, so Home can say "finding
   // questions" instead of implying the documents have none.
   const [topicsLoaded, setTopicsLoaded]= useState(false)
   const [backendReady, setBackendReady]= useState(false)
@@ -75,6 +75,7 @@ export default function App() {
   const refreshSuggestions = useCallback((retries = SUGGEST_RETRIES) => {
     clearTimeout(suggestRetry.current.timer)
     suggestRetry.current.left = retries
+    setTopicsLoaded(false)      // a document just added isn't one "without questions" yet
     apiGetSuggestions()
       // Always sync from the response, even when generated is false (e.g.
       // the store is now empty after a delete) — gating this on `generated`
