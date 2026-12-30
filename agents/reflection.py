@@ -26,7 +26,7 @@ import re
 from typing import Dict, List, Optional, Set
 
 from config import GROQ_STRONG, MIN_OVERLAP_RATIO, STOPWORDS
-from agents.table_lookup import confirmed_by_row, numbers_from_another_row, numbers_from_another_year
+from agents.table_lookup import asked_difference, confirmed_by_row, numbers_from_another_row, numbers_from_another_year
 
 # ── Named constants ────────────────────────────────────────────────────────────
 
@@ -223,7 +223,8 @@ def _all_chunk_text(chunks: List[dict]) -> str:
     # not the chunk's own text. Checking against the shorter child text
     # flagged facts copied correctly from the section as ungrounded and
     # retried or refused right answers. Same source text validator.py uses.
-    return " ".join(c.get("_context_text") or c.get("text", "") for c in chunks).lower()
+    # On separate lines, so the last table row of one doesn't run into the next.
+    return "\n".join(c.get("_context_text") or c.get("text", "") for c in chunks).lower()
 
 
 def _compute_overlap(answer: str, chunks: List[dict]) -> float:
@@ -310,16 +311,19 @@ def without_restated(ungrounded: Set[str], stated: Set[str], asked: Set[str]) ->
 _DIFFERENCE_REACH: int = 4      # how many numbers away, on either side, the two may be
 
 
-def without_shown_differences(text: str, source: str) -> str:
+def without_checked_differences(text: str, source: str, question: str = "") -> str:
     """
     *text* without the numbers it correctly works out by subtraction.
 
     "1,723 more deaths than births (6,500 minus 4,777)" was refused, because
-    1,723 is not in the source. It counts only if the answer shows both numbers
-    close by, both are in the source, and the result is exact. A difference on
-    its own is not enough: among the many numbers of a table, some pair is
-    nearly always the right distance apart, so a made-up number would pass too.
+    1,723 is not in the source. It counts if the answer shows both numbers close
+    by, both are in the source, and the result is exact; or if it is the
+    difference between the two table values the question names (see
+    asked_difference). Otherwise a difference is not enough: among the many
+    numbers of a table, some pair is nearly always the right distance apart, so
+    a made-up number would pass too.
     """
+    asked_for = asked_difference(question, source)
     in_source = set(_extract_numbers(_normalize_number_text(source)))
     found = []      # (match, value, is a percentage, is in the source)
     for match in _NUMBER_PATTERN.finditer(text):
@@ -332,6 +336,9 @@ def without_shown_differences(text: str, source: str) -> str:
     spans = []
     for i, (match, value, percent, known) in enumerate(found):
         if value is None or known:
+            continue
+        if asked_for is not None and not percent and math.isclose(asked_for, value, rel_tol=1e-9, abs_tol=1e-6):
+            spans.append(match.span())
             continue
         near = found[max(0, i - _DIFFERENCE_REACH):i] + found[i + 1:i + 1 + _DIFFERENCE_REACH]
         shown = [(v, p) for _, v, p, ok in near if ok and v is not None]
@@ -358,10 +365,10 @@ def _numbers_are_grounded(answer: str, chunk_text: str, question: str = "") -> b
     This is a narrow, bounded exception, not a general "trust computed
     numbers" rule: a number that doesn't match any subset sum of the
     grounded values is still rejected, same as before. Differences have their
-    own, stricter rule: see without_shown_differences().
+    own, stricter rule: see without_checked_differences().
     """
     normalized_answer = _normalize_number_text(
-        without_shown_differences(strip_structural_numbers(answer), chunk_text))
+        without_checked_differences(strip_structural_numbers(answer), chunk_text, question))
     normalized_chunk  = _normalize_number_text(chunk_text)
 
     stated     = set(_extract_numbers(normalized_answer))

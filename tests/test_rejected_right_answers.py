@@ -79,3 +79,45 @@ def test_only_wrapped_sentences_are_joined():
     text = "It does not\nincur fees.\nNext one\nState=a\nb=c\na) first\n\nlast"
     assert _join_wrapped_lines(text) == "It does not incur fees.\nNext one\nState=a\nb=c\na) first\n\nlast"
     assert _join_wrapped_lines("") == ""
+
+
+# ── Differences without the numbers behind them ───────────────────────────────
+# Rows copied from the public Census table in eval/public_docs/state_population.csv.
+
+STATES = """State=Vermont, Population 2020=642977, Population 2023=648708, Population 2024=648493, Births 2024=5039, Deaths 2024=6762
+State=Virginia, Population 2020=8637193, Population 2023=8734685, Population 2024=8811195, Births 2024=94123, Deaths 2024=79502
+State=West Virginia, Population 2020=1791646, Population 2023=1770495, Population 2024=1769979, Births 2024=16680, Deaths 2024=24524"""
+VERMONT = "How many more deaths than births did Vermont have in 2024?"
+WEST = "By how much did the population of West Virginia fall from 2020 to 2024?"
+
+
+@pytest.mark.parametrize("question, answer", [
+    # Both replies are from the live test of 30 December 2026. Both were right and rejected or flagged.
+    (VERMONT, "Vermont had 1,723 more deaths than births in 2024. [Source: state_population.csv, Page\u202f1]"),
+    (WEST, "The population fell by\u202f21,667\u202fpeople (1791646\u202fin\u202f2020\u202fminus\u202f1769979"
+           "\u202fin\u202f2024)\u202f[Source: state_population.csv, page 1]."),
+    (WEST, "The population of West Virginia fell by 21,667 from 2020 to 2024."),
+])
+def test_the_difference_the_question_asks_for_is_accepted(question, answer):
+    chunks = [{"text": STATES}, {"text": STATES}]       # the same section, found twice
+    assert reflect(question, answer, chunks, 0, STRONG, question)["valid"]
+    assert not validate(answer, chunks, question)["flagged"]
+
+
+@pytest.mark.parametrize("question, answer", [
+    (VERMONT, "Vermont had 1,724 more deaths than births in 2024."),
+    (VERMONT, "Vermont had 7,844 more deaths than births in 2024."),                     # West Virginia's
+    (VERMONT, "Vermont had 1,723% more deaths than births in 2024."),
+    (WEST, "The population of West Virginia fell by 174,002 from 2020 to 2024."),        # Virginia's
+    (WEST, "The population of West Virginia fell by 516 from 2020 to 2024."),            # 2023 to 2024
+    ("How many births and deaths did Vermont have?", "Vermont had 1,723 of them, births and deaths."),       # no year
+    ("Did Vermont or Virginia have more births in 2024?", "Virginia had 89,084 more births than Vermont."),  # two rows
+    ("Vermont's deaths, births and population 2020 in 2024?", "Vermont: 1,723 deaths and births."),          # over two columns
+])
+def test_any_other_difference_from_the_table_is_still_rejected(question, answer):
+    assert _check(answer, question, STATES) == (False, True)
+
+
+def test_two_tables_with_different_values_for_the_row_are_not_guessed_between():
+    other = STATES.replace("Deaths 2024=6762", "Deaths 2024=6800")
+    assert _check("Vermont had 1,723 more deaths than births in 2024.", VERMONT, STATES + "\n" + other) == (False, True)

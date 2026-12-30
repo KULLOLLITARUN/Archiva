@@ -15,7 +15,7 @@ from typing import Dict, List
 
 from agents.reflection import (
     CITATION_RE, NOT_FOUND_RE, _filter_stopwords, answered_part, is_bare_number, strip_structural_numbers,
-    without_restated, without_shown_differences,
+    without_checked_differences, without_restated,
 )
 from agents.table_lookup import confirmed_by_row
 
@@ -56,7 +56,7 @@ def validate(answer: str, chunks: List[dict], question: str = "") -> Dict:
     # chunk's parent section (_context_text) when it has one, so a figure
     # copied correctly from that wider section ("3-8 minutes") isn't in the
     # child chunk's own text and was flagged as made up.
-    all_chunk_text = " ".join(c.get("_context_text") or c.get("text", "") for c in chunks)
+    all_chunk_text = "\n".join(c.get("_context_text") or c.get("text", "") for c in chunks)
 
     # Letters-only words, as reflection counts them: splitting on whitespace
     # kept markdown and punctuation attached ("**ICICI**", "bank,"), so
@@ -77,7 +77,10 @@ def validate(answer: str, chunks: List[dict], question: str = "") -> Dict:
     # Check 3: insufficient overlap with source material
     # Fix #14: raised threshold from 3 to 8 meaningful words
     # A bare "$102" has no words to share; reflection accepts it by its table row.
-    if overlap < min_overlap and not (is_bare_number(claims) and confirmed_by_row(
+    # "fell by 21,667 (1,791,646 minus 1,769,979)" has few; its numbers are checked.
+    facts   = strip_structural_numbers(claims)
+    checked = without_checked_differences(facts, all_chunk_text, question)
+    if overlap < min_overlap and checked == facts and not (is_bare_number(claims) and confirmed_by_row(
         question, claims, [c.get("_context_text") or c.get("text", "") for c in chunks],
     )):
         flagged = True
@@ -87,8 +90,7 @@ def validate(answer: str, chunks: List[dict], question: str = "") -> Dict:
     # If the answer contains any numeric value not present in any chunk,
     # it is likely hallucinated — models commonly fabricate specific figures.
     # List ordinals and step/section labels aren't facts (see reflection.py).
-    answer_numbers = _extract_numbers(
-        without_shown_differences(strip_structural_numbers(claims), all_chunk_text))
+    answer_numbers = _extract_numbers(checked)
     chunk_numbers  = _extract_numbers(all_chunk_text)
     ungrounded     = without_restated(answer_numbers - chunk_numbers, answer_numbers, _extract_numbers(question))
     if ungrounded:
