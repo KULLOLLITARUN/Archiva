@@ -41,6 +41,14 @@ def test_build_prompt_strict_mode_has_stronger_grounding_language():
     assert "DO NOT invent numbers" in prompt
 
 
+def test_build_prompt_asks_for_a_full_sentence_about_tables():
+    for mode in ("normal", "strict"):
+        prompt = build_prompt("q", "ctx", "qa", prompt_mode=mode)
+        rules = prompt.split("Context:")[0]
+        assert "names the table" in rules
+        assert "only the filename and page number" in rules
+
+
 def test_build_prompt_intent_specific_addition_per_intent():
     assert "bullet points" in build_prompt("q", "c", "summarize")
     assert "Compare across sources" in build_prompt("q", "c", "compare")
@@ -299,3 +307,54 @@ def test_an_outage_is_not_mistaken_for_a_limit(monkeypatch):
     _install(monkeypatch, _RealManagerWithFakeClients({"only-key": client}))
     assert call_groq("model-x", "system prompt", "user query") == worker.SERVICE_UNAVAILABLE_ANSWER
     assert not worker.is_rate_limited("model-x")
+
+
+# ── Replies cut off by their length ───────────────────────────────────────────
+
+class _ScriptedClient:
+    """Answers with (content, finish_reason) pairs and records each request."""
+
+    def __init__(self, *replies):
+        self.requests = []
+        self._replies = list(replies)
+        self.chat = type("Chat", (), {})()
+        self.chat.completions = self
+
+    def create(self, **kwargs):
+        self.requests.append(kwargs)
+        content, finish = self._replies.pop(0)
+        response = _FakeResponse(content)
+        response.choices[0].finish_reason = finish
+        return response
+
+
+def _ask(monkeypatch, client, model="openai/gpt-oss-20b", prompt="prompt"):
+    monkeypatch.setattr(worker, "groq_manager", _FakeManager(["key1"], {"key1": client}))
+    return call_groq(model, prompt, "query")
+
+
+def test_a_reply_that_ran_out_of_room_is_asked_again_with_less_reasoning(monkeypatch):
+    client = _ScriptedClient(("", "length"), ("It is $102.", "stop"))
+    assert _ask(monkeypatch, client) == "It is $102."
+    assert "extra_body" not in client.requests[0]
+    assert client.requests[1]["extra_body"] == {"reasoning_effort": "low"}
+
+
+def test_it_is_asked_again_only_once_and_never_returns_none(monkeypatch):
+    client = _ScriptedClient(("", "length"), (None, "length"))
+    assert _ask(monkeypatch, client) == ""
+    assert len(client.requests) == 2
+
+
+def test_a_model_without_reasoning_is_not_asked_again(monkeypatch):
+    client = _ScriptedClient(("a long answer", "length"))
+    assert _ask(monkeypatch, client, model="llama-3.1-8b-instant") == "a long answer"
+
+
+def test_reply_room_shrinks_with_the_prompt_to_fit_the_minute_limit(monkeypatch):
+    room = []
+    for size in (1_000, 12_600, 60_000):
+        client = _ScriptedClient(("ok", "stop"))
+        _ask(monkeypatch, client, prompt="x" * size)
+        room.append(client.requests[0]["max_tokens"])
+    assert room[0] == 2048 and 1024 < room[1] < 2048 and room[2] == 1024

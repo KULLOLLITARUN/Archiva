@@ -28,6 +28,10 @@ GROQ_API_KEYS: list = _load_groq_keys()
 # every request. These are the models the answer-quality eval runs against.
 GROQ_FAST   = os.getenv("GROQ_FAST",   "openai/gpt-oss-20b")
 GROQ_STRONG = os.getenv("GROQ_STRONG", "openai/gpt-oss-120b")
+
+# Groq's tokens-a-minute limit for one model. A prompt and the room reserved for
+# its reply share it, so agents/worker.py gives long prompts a shorter reply.
+GROQ_TOKENS_PER_MINUTE = int(os.getenv("GROQ_TOKENS_PER_MINUTE", 8000))
 GROQ_QWEN   = os.getenv("GROQ_QWEN",   "qwen/qwen3.8-27b")  # safety classifier, suggestions
 
 # Per-HTTP-call ceiling (connect+read) on the Groq client itself — bounds a
