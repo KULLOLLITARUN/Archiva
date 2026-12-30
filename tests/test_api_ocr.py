@@ -270,3 +270,25 @@ def test_clear_all_also_clears_processing_documents(client, monkeypatch, make_sc
 
     assert client.get("/docs-loaded").json()["files"] == []
     assert pg.db_get_document(body["file_id"]) is None
+
+
+def test_processing_the_rereading_queue_keeps_the_text_of_a_scan(client, monkeypatch, tmp_path, make_scanned_pdf):
+    """Reading a scan again without OCR finds nothing, and that used to replace its text."""
+    _use_fake_ocr(monkeypatch)
+    queue = tmp_path / "queue.jsonl"
+    queue.write_text('{"query": "q"}\n', encoding="utf-8")
+    monkeypatch.setattr(main, "REINGESTION_QUEUE_PATH", str(queue))
+
+    pdf = make_scanned_pdf([["Scanned page"]])
+    file_id = client.post("/upload", files={"file": ("scan.pdf", pdf, "application/pdf")}).json()["file_id"]
+    _wait_for(client, lambda body: any(f["file_id"] == file_id for f in body["files"]))
+    _wait_until_saved(file_id)
+    before = dict(main.store.files[file_id])
+    assert before["chunk_count"] > 0
+
+    body = client.post("/admin/reingestion-queue/process").json()
+    assert body["refreshed"] == [] and body["skipped"] == ["scan.pdf"]
+    assert main.store.files[file_id] == before
+    with TestClient(main.app):      # a restart reads the library back from the database
+        assert OCR_TEXT.split()[0] in main.store.get_file_chunks(file_id)[0]["text"]
+        assert main.store.files[file_id]["ocr"] is True
