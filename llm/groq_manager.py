@@ -60,6 +60,10 @@ def light_completion_params(model: str, max_tokens: int) -> dict:
     return {"max_tokens": max_tokens}
 
 
+class ApiKeyProblem(RuntimeError):
+    """No API key is set, or Groq accepts none of them: only a change of settings fixes that."""
+
+
 def other_model(model: str) -> str:
     """The model to ask when *model* is out of requests: Groq limits each one separately."""
     return GROQ_FAST if model == GROQ_STRONG else GROQ_STRONG
@@ -241,7 +245,7 @@ except ValueError:
     class _NoKeyManager:
         """Placeholder that raises a clear error when called."""
         def get_client(self):
-            raise RuntimeError(
+            raise ApiKeyProblem(
                 "No Groq API key configured. Set GROQ_API_KEY in your .env file."
             )
         def mark_failed(self, key, backoff_s=None):
@@ -251,6 +255,6 @@ except ValueError:
         def key_count(self):
             return 0
         def get_key(self):
-            raise RuntimeError("No Groq API key configured.")
+            raise ApiKeyProblem("No Groq API key configured.")
 
     groq_manager = _NoKeyManager()  # type: ignore[assignment]

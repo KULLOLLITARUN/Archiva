@@ -152,9 +152,9 @@ def run_case(case, store, meter):
         "attempts": result.get("attempts"), "latency_s": round(latency, 2),
         "prompt_tokens": meter.prompt, "completion_tokens": meter.completion, "llm_calls": meter.calls,
     }
-    if record["reflection_reason"] == "model_unavailable":
-        # A setup problem, so no waiting and no verdict on the answer quality.
-        record.update(status="error", passed=False, reasons=["the configured model is not available"])
+    if record["reflection_reason"] in ("model_unavailable", "api_key_problem", "error"):
+        # A fault waiting won't fix, and no verdict on the answer quality.
+        record.update(status="error", passed=False, reasons=[f"no answer: {record['reflection_reason']}"])
     elif is_unavailable(answer):
         record.update(status="error", passed=False, reasons=["provider unavailable after retries"])
     else:

@@ -24,7 +24,7 @@ from typing import Dict, Optional
 from groq import RateLimitError, APIStatusError
 
 from config import GROQ_TOKENS_PER_MINUTE
-from llm.groq_manager import groq_manager, retry_after_seconds
+from llm.groq_manager import ApiKeyProblem, groq_manager, retry_after_seconds
 
 # ── Retry configuration ────────────────────────────────────────────────────────
 
@@ -193,10 +193,12 @@ def call_groq(model_id: str, prompt: str, query: str) -> str:
       3. On other RateLimitError / APIStatusError → mark key failed, try next key.
       4. On transient error → exponential back-off, same key.
       5. On a reply cut off by its length → ask once more with less reasoning.
-      6. After _MAX_RETRIES persistent failures → return friendly error string.
+      6. When Groq accepts none of the keys → raise ApiKeyProblem.
+      7. After _MAX_RETRIES persistent failures → return friendly error string.
     """
     last_exc: Optional[Exception] = None
     less_reasoning: dict = {}
+    rejected_keys: set = set()
     # We allow up to _MAX_RETRIES total attempts across any keys.
     for attempt in range(_MAX_RETRIES):
         current_key, client = groq_manager.get_client()
@@ -252,6 +254,13 @@ def call_groq(model_id: str, prompt: str, query: str) -> str:
             if is_model_error(exc):
                 print(f"  [ERR]  [worker] Permanent model error — not retrying: {exc}")
                 raise  # Re-raise so callers (the loop, the suggestions fallback) can ask another model.
+            if getattr(exc, "status_code", None) == 401:
+                # Waiting doesn't make a wrong key right, so "try again in a
+                # few minutes" is only true while some key might still work.
+                rejected_keys.add(current_key)
+                if len(rejected_keys) >= groq_manager.key_count():
+                    print(f"  [ERR]  [worker] Groq accepted none of the API keys: {exc}")
+                    raise ApiKeyProblem("The AI provider did not accept the API key.") from exc
             # Any other APIStatusError (server errors etc.) → treat like rate limit.
             groq_manager.mark_failed(current_key)
             last_exc = exc

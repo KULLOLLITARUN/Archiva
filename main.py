@@ -61,7 +61,7 @@ from agents.safety import safety_check
 from agents.worker import call_groq
 from agents.validator import validate
 from agents.evidence import supporting_excerpt
-from agents.loop import run_reflection_loop, build_labeled_context
+from agents.loop import NO_ANSWER_REASONS, run_reflection_loop, build_labeled_context
 from monitor.logger import log_pipeline, get_stats
 
 # Counters live in RATE_LIMIT_STORAGE_URI (per-process memory by default; point
@@ -1051,12 +1051,12 @@ async def health() -> HealthResponse:
 
 def _produced_answer(loop_result: dict) -> bool:
     """
-    False when the AI provider was unreachable or rate-limited, or doesn't have
-    the configured model: the reply is a fixed message, not an answer. It isn't
+    False when something failed (the AI provider, its settings, or Archiva
+    itself): the reply is a fixed message, not an answer. It isn't
     saved to the conversation (the next follow-up would be anchored to it)
     or logged as an answer (it counted against the validator pass rate).
     """
-    return loop_result.get("reflection_reason") not in ("provider_unavailable", "model_unavailable")
+    return loop_result.get("reflection_reason") not in NO_ANSWER_REASONS
 
 
 def _answer_checks(loop_result: dict, model_id: str, elapsed_ms: int, flagged: bool) -> dict:

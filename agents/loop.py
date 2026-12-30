@@ -24,6 +24,7 @@ Multi-hop query decomposition:
 """
 
 import time
+import traceback
 from collections import defaultdict
 from typing import Dict, List, Optional
 
@@ -60,11 +61,15 @@ from agents.worker import SERVICE_UNAVAILABLE_ANSWER, build_prompt, call_groq, i
 from agents.reflection import answered_part, reflect, should_force_strong_model
 from agents.query_rewriter import rewrite_for_retry
 from agents.judge import judge_faithfulness
-from llm.groq_manager import other_model
+from llm.groq_manager import ApiKeyProblem, other_model
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 MAX_ATTEMPTS: int = MAX_REFLECTION_ATTEMPTS
+
+# reflection_reason values that mean a fault, not an answer: the reply is a fixed
+# message about the fault and says nothing about the documents.
+NO_ANSWER_REASONS = ("provider_unavailable", "model_unavailable", "api_key_problem", "error")
 
 _NOT_FOUND_ANSWER = "Not found in the document."
 
@@ -76,10 +81,6 @@ _PROVIDER_UNAVAILABLE_ANSWER = (
     "rate limit / daily quota was reached. This is not an answer about your "
     "documents - please try again in a few minutes."
 )
-
-
-def _is_provider_unavailable(answer: str) -> bool:
-    return (answer or "").strip().startswith("Service temporarily unavailable")
 
 
 def _provider_unavailable_result(attempt: int, search_queries: List[str]) -> Dict:
@@ -115,6 +116,32 @@ def _model_unavailable_result(model_id: str, attempt: int, search_queries: List[
         f'No answer was generated: the AI model "{model_id}" is not available from the AI '
         "provider. This is not an answer about your documents. The model names in "
         "Archiva's settings (GROQ_FAST and GROQ_STRONG in the .env file) need to be corrected."
+    )
+    return result
+
+
+def _api_key_problem_result(attempt: int, search_queries: List[str]) -> Dict:
+    result = _not_found_result(
+        attempt, reflected=attempt > 0, reason="api_key_problem",
+        search_queries=search_queries, failure_type="API_KEY_PROBLEM",
+    )
+    result["answer"] = (
+        "No answer was generated: the API key for the AI provider is missing or was not "
+        "accepted. This is not an answer about your documents. The key in Archiva's settings "
+        "(GROQ_API_KEY or GROQ_API_KEYS in the .env file) needs to be corrected."
+    )
+    return result
+
+
+def _crash_result(attempt: int, search_queries: List[str]) -> Dict:
+    result = _not_found_result(
+        attempt, reflected=attempt > 0, reason="error",
+        search_queries=search_queries, failure_type="INTERNAL_ERROR",
+    )
+    result["answer"] = (
+        "No answer was generated: something went wrong inside Archiva. This is not an answer "
+        "about your documents. Please try again. If it keeps happening, the backend's log "
+        "shows the error."
     )
     return result
 
@@ -593,12 +620,10 @@ def _run_decomposed(
             resolved_query = anchor_to_prior_answer(sub_query, questions, answers)
 
         result = run_reflection_loop(resolved_query, store, intent, force_model, _allow_decompose=False)
-        if _is_provider_unavailable(result.get("answer", "")):
-            # No point asking the remaining steps: the provider is down for all of them.
-            print(f"  [ERR]  [loop] Provider unavailable at step {step} - abandoning the chain")
-            return result
-        if result.get("reflection_reason") == "model_unavailable":
-            print(f"  [ERR]  [loop] Model not available at step {step} - abandoning the chain")
+        if result.get("reflection_reason") in NO_ANSWER_REASONS:
+            # No point asking the remaining steps, and a fault must not be
+            # merged into the answer as if it were a finding.
+            print(f"  [ERR]  [loop] {result['reflection_reason']} at step {step} - abandoning the chain")
             return result
         sub_results.append((header, result))
 
@@ -818,14 +843,27 @@ def run_reflection_loop(
         result["healing_action"] = state.last_healing_action
         return result
 
+    except ApiKeyProblem as exc:
+        print(f"  [ERR]  [loop] {exc} Check GROQ_API_KEY / GROQ_API_KEYS in .env")
+        result = _api_key_problem_result(state.attempt, list(state.search_queries))
+        result["healing_action"] = state.last_healing_action
+        return result
+
     except Exception as exc:
         print(f"  [ERR]  [loop] Unexpected error: {exc}")
-        if best_result:
+        traceback.print_exc()      # the message sends people to the log: say where it broke
+        # A "not found" whose second look crashed was never confirmed, so it
+        # is reported as the crash.
+        if best_result and best_result["reflection_reason"] != "explicit_not_found":
             # Not cached: this is the last attempt's answer, usually one the
             # checks had just rejected, and caching it would repeat it to
             # everyone who asks the same thing.
             best_result["healing_action"] = state.last_healing_action
             return best_result
+        # Used to end as "Not found in the document". Never cached.
+        result = _crash_result(state.attempt, list(state.search_queries))
+        result["healing_action"] = state.last_healing_action
+        return result
 
     result = _not_found_result(
         attempt=MAX_ATTEMPTS - 1,
