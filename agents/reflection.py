@@ -307,6 +307,45 @@ def without_restated(ungrounded: Set[str], stated: Set[str], asked: Set[str]) ->
     return ungrounded - asked if stated - asked - ungrounded else ungrounded
 
 
+_DIFFERENCE_REACH: int = 4      # how many numbers away, on either side, the two may be
+
+
+def without_shown_differences(text: str, source: str) -> str:
+    """
+    *text* without the numbers it correctly works out by subtraction.
+
+    "1,723 more deaths than births (6,500 minus 4,777)" was refused, because
+    1,723 is not in the source. It counts only if the answer shows both numbers
+    close by, both are in the source, and the result is exact. A difference on
+    its own is not enough: among the many numbers of a table, some pair is
+    nearly always the right distance apart, so a made-up number would pass too.
+    """
+    in_source = set(_extract_numbers(_normalize_number_text(source)))
+    found = []      # (match, value, is a percentage, is in the source)
+    for match in _NUMBER_PATTERN.finditer(text):
+        after = text[match.end():match.end() + 2].lstrip()
+        number = match.group().replace(",", "").rstrip("%")
+        percent = after.startswith("%")
+        known = number in in_source or number + "%" in in_source
+        found.append((match, _plain_numeric_value(number), percent, known))
+
+    spans = []
+    for i, (match, value, percent, known) in enumerate(found):
+        if value is None or known:
+            continue
+        near = found[max(0, i - _DIFFERENCE_REACH):i] + found[i + 1:i + 1 + _DIFFERENCE_REACH]
+        shown = [(v, p) for _, v, p, ok in near if ok and v is not None]
+        # "20 percentage points" may come from 50% and 30%, but "20%" not from 50 and 30.
+        if any(
+            math.isclose(a - b, value, rel_tol=1e-9, abs_tol=1e-6) and pa == pb and (pa or not percent)
+            for a, pa in shown for b, pb in shown if a > b
+        ):
+            spans.append(match.span())
+    for start, end in reversed(spans):
+        text = text[:start] + " " + text[end:]
+    return text
+
+
 def _numbers_are_grounded(answer: str, chunk_text: str, question: str = "") -> bool:
     """
     Check that every number in *answer* is grounded: either it appears
@@ -318,9 +357,11 @@ def _numbers_are_grounded(answer: str, chunk_text: str, question: str = "") -> b
 
     This is a narrow, bounded exception, not a general "trust computed
     numbers" rule: a number that doesn't match any subset sum of the
-    grounded values is still rejected, same as before.
+    grounded values is still rejected, same as before. Differences have their
+    own, stricter rule: see without_shown_differences().
     """
-    normalized_answer = _normalize_number_text(strip_structural_numbers(answer))
+    normalized_answer = _normalize_number_text(
+        without_shown_differences(strip_structural_numbers(answer), chunk_text))
     normalized_chunk  = _normalize_number_text(chunk_text)
 
     stated     = set(_extract_numbers(normalized_answer))
@@ -419,6 +460,33 @@ def _occurrences(text: str, kw: str):
         yield match.start(), match.end()
 
 
+_KEY_OR_LABEL_RE: re.Pattern = re.compile(r"\s*(?:[-*•]|\w{1,3}[.)]\s|[\w ]{1,40}:)")
+
+
+def _join_wrapped_lines(text: str) -> str:
+    """
+    *text* with sentences that run over a line break put back on one line.
+
+    PDF and text files break lines mid-sentence. A line break normally ends a
+    clause, so "does not / incur charges" hid the source's own "not", and an
+    answer repeating it was flagged as a contradiction. Only a line starting in
+    lower case continues a sentence; list items and table rows stay apart, so
+    "Covered: no / warranty: yes" doesn't become "no warranty".
+    """
+    lines = text.splitlines()
+    out = lines[:1]
+    for before, line in zip(lines, lines[1:]):
+        continues = (
+            line.lstrip()[:1].islower() and re.search(r"[\w,'’]\s*$", before)
+            and not re.search(r"[=|]", before + line) and not _KEY_OR_LABEL_RE.match(line)
+        )
+        if continues:
+            out[-1] = out[-1].rstrip() + " " + line.lstrip()
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def _has_contradiction(query: str, answer: str, chunk_text: str) -> bool:
     """
     Return True only when the answer appears to contradict the source about
@@ -446,7 +514,7 @@ def _has_contradiction(query: str, answer: str, chunk_text: str) -> bool:
     confident" badge on a right answer, which is worse than a miss here.
     """
     answer_lower = answer.lower()
-    chunk_lower  = chunk_text.lower()
+    chunk_lower  = _join_wrapped_lines(chunk_text).lower()
     query_lower  = query.lower()
 
     for kw in _filter_stopwords(query):
@@ -592,7 +660,8 @@ def reflect(
         return _decision("retry_model", "answer_too_long", 0.0, attempt)
 
     # ── Check 7: Simple contradiction detection ────────────────────────────────
-    if _has_contradiction(query, claims, chunk_text):
+    # Not chunk_text: that is in lower case, which hides where sentences start.
+    if _has_contradiction(query, claims, "\n\n".join(texts)):
         return _decision("retry_model", "possible_contradiction", 0.0, attempt)
 
     # ── Check 8: All checks passed ────────────────────────────────────────────

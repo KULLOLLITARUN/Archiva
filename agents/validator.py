@@ -15,7 +15,7 @@ from typing import Dict, List
 
 from agents.reflection import (
     CITATION_RE, NOT_FOUND_RE, _filter_stopwords, answered_part, is_bare_number, strip_structural_numbers,
-    without_restated,
+    without_restated, without_shown_differences,
 )
 from agents.table_lookup import confirmed_by_row
 
@@ -87,7 +87,8 @@ def validate(answer: str, chunks: List[dict], question: str = "") -> Dict:
     # If the answer contains any numeric value not present in any chunk,
     # it is likely hallucinated — models commonly fabricate specific figures.
     # List ordinals and step/section labels aren't facts (see reflection.py).
-    answer_numbers = _extract_numbers(strip_structural_numbers(claims))
+    answer_numbers = _extract_numbers(
+        without_shown_differences(strip_structural_numbers(claims), all_chunk_text))
     chunk_numbers  = _extract_numbers(all_chunk_text)
     ungrounded     = without_restated(answer_numbers - chunk_numbers, answer_numbers, _extract_numbers(question))
     if ungrounded:
