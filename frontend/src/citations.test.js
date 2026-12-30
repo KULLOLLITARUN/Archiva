@@ -69,6 +69,10 @@ describe('answerHtml', () => {
   })
 })
 
+it('displays a tab, vertical tab and line break, which ran marked 18.0.1 out of memory', () => {
+  expect(answerHtml('Before.\n\t\x0b\nAfter.')).toContain('After.')
+})
+
 describe('several passages from one page', () => {
   const one = [
     { filename: 'terms.txt', page: 1, text: 'Either party may end the agreement by giving 45 days written notice.' },
