@@ -10,75 +10,44 @@ failures before ever returning an answer.
 > service. See [Known Limitations](#known-limitations-deliberate-not-oversights)
 > before deploying it anywhere other endpoints can reach.
 
-CI: the full test suite (773 tests) runs on every push/PR via
-`.github/workflows/tests.yml`, including a real Postgres service — no
-Groq API key required, every LLM call in the suite is mocked.
+CI: 1,047 backend tests (Python 3.10 and 3.12, with a real Postgres service)
+and 217 frontend tests run on every push to `main` and every pull request via
+`.github/workflows/tests.yml`. No Groq API key is required: every LLM call in
+the suite is mocked.
 
 ---
 
 ## Architecture at a Glance
 
-```
-User Query
-   │
-   ▼
-Normalizer → Context-Aware Rewriter → Intent Detector → Safety Layer
-                                        (regex → ambiguity → LLM classifier,
-                                         layer 3 only fires on ambiguous input)
-   │
-   ▼
-Multi-Hop Decomposition ── query splits into N sub-questions ──→ run each
-   │                                                              through the rest
-   │ single question                                             of this pipeline
-   ▼                                                              independently,
-Semantic Cache lookup ── hit (cosine ≥ 0.97, same key words) ──→ Return cached result  [NO LLM]
-   │ miss                                                          then merge
-   ▼
-Hybrid Retrieval: BM25 + Dense (sentence-transformers) → RRF fusion
-   │
-   ▼
-Score Gate ── below threshold ──→ "Not found in the document."  [NO LLM]
-   │
-   ▼
-Cross-Encoder Reranking (query-aware)
-   │
-   ▼
-Context Optimizer: injection screening → MMR diversification →
-                    compression → parent-section expansion → citations
-   │
-   ▼
-Router ── complex/long query or weak match ──→ strong model
-       └── good match (reranker score)      ──→ fast model
-   │
-   ▼
-LLM Call (Groq, multi-key rotation + retry/backoff; the other model
-          answers when the chosen one is out of requests)
-   │
-   ▼
-Reflection (deterministic: overlap ratio, number-grounding, contradiction
-            check — zero LLM calls) → structured failure_type
-   │
-   ├── passed, confident ──────────────────────────────→ Response
-   │
-   └── failed / low-confidence
-        │
-        ▼
-   Self-Healing Loop (root_cause → healer)
-     REWRITE_QUERY | INCREASE_TOP_K | STRICT_PROMPT | REINGEST*
-        │
-        └── retry (up to MAX_REFLECTION_ATTEMPTS), optionally escalating
-            to the strong model, optionally consulting an LLM faithfulness
-            judge on borderline-confidence answers
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.png">
+  <img alt="How a question becomes a checked answer: the browser sends it to FastAPI, it is normalized and checked for safety, split if it has several steps, looked up in the cache, searched for, reranked and sent to a Groq model. Reflection then checks the draft: a failed draft is retried, a passed one goes through the output validator and back to the user." src="docs/architecture-light.png">
+</picture>
 
-   * REINGEST is the one action reflection never triggers automatically —
-     staleness isn't derivable from a query/answer/chunks the way the other
-     three failure types are. It's reachable only by an operator (or a
-     future signal source) writing OUTDATED_DATA as the failure_reason;
-     see agents/reflection.py's _map_failure_type().
-   │
-   ▼
-Validator → Response + Sources
-```
+There is also an interactive version, where every box links to the code behind
+it: download [docs/architecture.html](docs/architecture.html) and open it in a
+browser (GitHub only shows its source).
+
+1. **Prepare.** The question is normalized, a follow-up is rewritten using the conversation, and the safety layer checks it: patterns first, then an ambiguity count, and an LLM classifier only for ambiguous input.
+2. **Split.** A multi-step question becomes sub-questions. Each goes through the steps below, and the answers are merged. See [Multi-Hop Questions](#multi-hop-questions).
+3. **Cache.** A near-identical earlier question (cosine ≥ 0.97 and the same key words) returns its saved answer without searching or answering again.
+4. **Search.** BM25 and dense vectors each return 20 candidates, reciprocal rank fusion merges them, and a cross-encoder reranks the top 20 down to 5. For a comparison, BM25 takes the best passages of each file instead.
+5. **Build the context.** Each passage brings its parent section. Passages that look like prompt injection are screened out, near-duplicates are dropped (MMR), and long ones are shortened.
+6. **Ask.** Complex or long questions and weak matches go to the strong model, the rest to the fast one. If the chosen model is out of requests, the other one answers.
+7. **Check.** Reflection tests the draft without an LLM: word overlap with the sources, numbers that aren't in them, contradictions. A borderline first answer also goes to an LLM judge.
+8. **Heal and retry.** A failed draft is retried, up to `MAX_REFLECTION_ATTEMPTS` in total, for example with a rewritten query, a stricter prompt or the strong model.
+9. **Validate.** The output validator flags figures it can't find in the sources, and the answer is returned with those sources.
+
+**"Not found" and "No answer" are different.** "Not found in the document" means
+nothing in the documents was found to answer the question, or the answer was
+withheld because even the strong model gave figures the sources don't support.
+When the AI service is down, out of requests, or rejects the
+API key, the app shows "No answer" with the reason.
+
+One healing action, `REINGEST`, is never triggered automatically: a
+question, its answer and its passages can't show that a document is out of date.
+It needs `OUTDATED_DATA` as the failure reason; see `_map_failure_type()` in
+`agents/reflection.py`.
 
 ---
 
@@ -124,6 +93,10 @@ React frontend on http://localhost:3000.
 
 Either use the `/upload` endpoint (from the UI, or directly — see below), or
 drop files into `test_docs/` and call `POST /reload`.
+
+Uploads are read one at a time, on a separate thread, so questions are still
+answered while a long PDF is being read. `POST /reload`, re-reading stored files
+and clearing the library don't hold up the app either.
 
 ---
 
@@ -251,10 +224,12 @@ rag_agentic/
 │   ├── golden_queries.json, answer_baseline.json, fixtures/
 │   ├── public_cases.json, public_baseline.json, public_docs/
 │
-├── tests/                  ← 773 tests, unit + HTTP integration + Postgres
+├── tests/                  ← 1,047 tests, unit + HTTP integration + Postgres
 ├── .github/workflows/       ← CI (runs a Postgres service too)
 │
-└── frontend/                ← React + Vite UI
+├── docs/                    ← setup guide, architecture diagram
+│
+└── frontend/                ← React + Vite UI, with its own 217 tests
 ```
 
 ---
@@ -284,6 +259,7 @@ rag_agentic/
 | GET    | `/admin/stats` | Combined SQL + live pipeline stats |
 | DELETE | `/admin/documents/{doc_id}` | Admin document delete |
 | DELETE | `/documents/clear-all` | Delete **all** documents and chunks |
+| DELETE | `/admin/bulk-delete/documents` | Same as `/documents/clear-all`; prefer that one |
 
 ### Example `/chat` request
 
@@ -328,11 +304,11 @@ explanations. The most commonly tuned:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `HYBRID_ALPHA` | 0.5 | BM25 vs dense retrieval blend (0=BM25-only, 1=dense-only) |
 | `FINAL_K` | 5 | Chunks sent to the LLM after reranking |
 | `MAX_REFLECTION_ATTEMPTS` | 3 | Max retrieve→generate→reflect cycles per query |
 | `MIN_REFLECTION_CONFIDENCE` | 0.4 | Confidence floor to accept an answer without retry |
 | `SEMANTIC_CACHE_THRESHOLD` | 0.97 | Minimum cosine similarity for a query cache hit. The key words must also match, in order: similarity alone can't tell "invoice 1042" from "invoice 1043" |
+| `MAX_UPLOAD_BYTES` | 52428800 (50 MB) | Larger uploads are refused |
 | `MAX_TOTAL_CHUNKS` | 5000 | Hard cap on total stored chunks (see Known Limitations) |
 | `OCR_ENABLED` | true | Turn background OCR of scanned PDFs on/off |
 | `OCR_MAX_PAGES` | 50 | Pages OCR'd per file (beyond this, the rest is skipped) |
@@ -341,6 +317,7 @@ explanations. The most commonly tuned:
 | `DOCLING_MAX_PAGES` | 200 | Pages read in detail per file; later pages keep the quick reading |
 | `DOCLING_STALL_SECONDS` | 300 | Docling is stopped if no page finishes for this long |
 | `STORE_SYNC_INTERVAL_S` | 2 | How often each worker checks Postgres for document changes made by other workers |
+| `ALLOWED_ORIGINS` | ports 3000 and 8000 on `localhost` and `127.0.0.1` | Web pages that may use the API, comma-separated; others are refused |
 | `RATE_LIMIT_STORAGE_URI` | `memory://` | Rate-limit counter backend; use `redis://…` for one limit shared by all workers |
 
 ---
@@ -349,7 +326,8 @@ explanations. The most commonly tuned:
 
 ```bash
 pip install -r requirements.txt   # includes pytest
-pytest -v                          # 773 tests, no API key needed
+pytest -v                          # 1,047 tests, no API key needed
+(cd frontend && npm test)          # 217 frontend tests
 python eval/run_eval.py            # retrieval-quality report (BM25 + hybrid/dense)
 python eval/run_public_eval.py     # harder: 68 questions on long public documents
 ```
@@ -383,7 +361,8 @@ Postgres integration tests (`tests/test_postgres.py`). None of it needs a
 live Groq call — the suite mocks every LLM boundary.
 
 The Postgres-dependent tests (`test_postgres.py`, `test_api_integration.py`,
-`test_api_ocr.py`, `test_api_docling.py`, `test_coordination_db.py`) skip automatically — not fail —
+`test_api_ocr.py`, `test_api_docling.py`, `test_coordination_db.py`,
+`test_upload_background.py`, `test_library_jobs_background.py`) skip automatically — not fail —
 when `DATABASE_URL` isn't reachable, so the rest of the suite still runs fine
 without a database up. CI runs a real Postgres service, so nothing is
 permanently skipped there.
