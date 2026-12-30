@@ -46,6 +46,21 @@ describe('nextQuestions', () => {
     expect(got).not.toContain('What is the invoice total?')
   })
 
+  it('counts a question asked in nearly the same words as asked', () => {
+    const topics = [{ label: 'Equipment', prompts: ['In which city is the pallet wrapper located?', 'What does the pallet wrapper cost?'] }]
+    const got = nextQuestions(topics, convo('in what city is the  pallet wrapper', 'Rome.')).map(x => x.prompt)
+    expect(got).toEqual(['What does the pallet wrapper cost?'])
+  })
+
+  it.each([
+    ['When was the contract signed?', 'Who signed the contract?'],
+    ['What was revenue in Q1?', 'What was revenue in Q2?'],
+    ['What does Acme owe Birch?', 'What does Birch owe Acme?'],
+    ['What is the price?', 'What was the price?'],
+  ])('still offers a different question in similar words: %s / %s', (asked, other) => {
+    expect(nextQuestions([{ label: 'T', prompts: [other] }], convo(asked, 'x'))).toHaveLength(1)
+  })
+
   it('takes at most two from one topic and returns at most three', () => {
     const got = nextQuestions(TOPICS, convo('How do I clone the VM?', 'Snapshot the VM disk, then create the cloned VM.'))
     expect(got).toHaveLength(3)

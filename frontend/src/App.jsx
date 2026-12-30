@@ -178,10 +178,13 @@ export default function App() {
         setIsLoading(false)
         cancelStreamRef.current = null
       },
-      onError() {
+      onError(_reason, { unreachable = false } = {}) {
+        const content = unreachable
+          ? 'Archiva’s server isn’t answering. Check that it is running, then ask again.'
+          : 'Something went wrong. Please try again.'
         setMessages(prev =>
           prev.map(m => m.id === botMsgId
-            ? { ...m, content: 'Something went wrong. Please try again.', streaming: false, isError: true }
+            ? { ...m, content, streaming: false, isError: true }
             : m
           )
         )

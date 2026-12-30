@@ -89,6 +89,13 @@ describe('Turn: the answer', () => {
     expect(screen.getByText('No answer.')).toBeInTheDocument()
   })
 
+  it('says "No answer" once when the backend explains why', () => {
+    const { container } = turn({
+      content: 'No answer was generated: the API key is missing.', reflection_reason: 'api_key_problem', sources: [],
+    })
+    expect(container.querySelector('.body')).toHaveTextContent(/^No answer\. The API key is missing\.$/)
+  })
+
   it('shows the answered part when another part is not in the documents', () => {
     const { container } = turn({ content: 'It renews in March. The fee is Not found in the document. [Source: facts.pdf, page 3]' })
     expect(screen.getByText(/It renews in March/)).toBeInTheDocument()
