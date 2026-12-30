@@ -121,6 +121,11 @@ def delete_file_from_postgres(file_id: str) -> None:
     synchronizer.note_local_write(pg.db_delete_document(file_id))
 
 
+def delete_files_from_postgres(file_ids: List[str]) -> None:
+    """delete_file_from_postgres() for many files, still in one transaction."""
+    synchronizer.note_local_write(pg.db_delete_documents(file_ids))
+
+
 def register_pending_document(file_id: str, filename: str, file_type: str, content_hash: str) -> None:
     """Record a not-yet-searchable document (queued for OCR) as 'processing'."""
     version = pg.db_upsert_document(
