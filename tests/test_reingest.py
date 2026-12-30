@@ -1,6 +1,7 @@
 """Tests for ingestion/reingest.py — persisting uploaded files to disk and
 replaying parse+chunk against them (the REINGEST healing-action follow-through)."""
 
+import asyncio
 import os
 
 import pytest
@@ -43,6 +44,10 @@ def test_reprocess_file_reparses_and_rechunks(tmp_path):
     assert chunks[0]["metadata"]["filename"] == "doc.txt"
 
 
+def _refresh(store, tmp_path, **kwargs):
+    return asyncio.run(refresh_all_from_disk(store, str(tmp_path), **kwargs))
+
+
 def _seed_store(file_id: str, filename: str, content: bytes) -> MultiDocStore:
     store = MultiDocStore()
     pages = parse_file(content, filename)
@@ -59,7 +64,7 @@ def test_refresh_all_from_disk_replaces_chunks_for_persisted_files(tmp_path):
     save_uploaded_file(SAMPLE, file_id, "txt", str(tmp_path))
     store = _seed_store(file_id, "doc.txt", SAMPLE)
 
-    summary = refresh_all_from_disk(store, str(tmp_path))
+    summary = _refresh(store, tmp_path)
 
     assert summary == {"refreshed": ["doc.txt"], "skipped": []}
     assert file_id in store.files
@@ -69,7 +74,7 @@ def test_refresh_all_from_disk_replaces_chunks_for_persisted_files(tmp_path):
 def test_refresh_all_from_disk_skips_files_with_no_persisted_copy(tmp_path):
     store = _seed_store("f2", "doc.txt", SAMPLE)  # never persisted to tmp_path
 
-    summary = refresh_all_from_disk(store, str(tmp_path))
+    summary = _refresh(store, tmp_path)
 
     assert summary == {"refreshed": [], "skipped": ["doc.txt"]}
     # Original file/chunks are untouched, not deleted, on a skip.
@@ -89,7 +94,7 @@ def test_refresh_all_from_disk_handles_mixed_persisted_and_missing_files(tmp_pat
         content_hash=compute_hash(other_content), chunks=chunks, file_type="txt",
     )
 
-    summary = refresh_all_from_disk(store, str(tmp_path))
+    summary = _refresh(store, tmp_path)
 
     assert summary["refreshed"] == ["persisted.txt"]
     assert summary["skipped"] == ["missing.txt"]
@@ -100,7 +105,7 @@ def test_refresh_sends_a_file_docling_had_read_back_to_docling(tmp_path, before,
     save_uploaded_file(SAMPLE, "f1", "txt", str(tmp_path))
     store = _seed_store("f1", "doc.txt", SAMPLE)
     store.files["f1"]["reread"] = before
-    refresh_all_from_disk(store, str(tmp_path))
+    _refresh(store, tmp_path)
     assert store.files["f1"]["reread"] == after
 
 
@@ -119,7 +124,7 @@ def test_refresh_never_swaps_readable_text_for_less(tmp_path, on_disk, ocr):
     store = _seed_store("f1", "doc.txt", SAMPLE)
     store.files["f1"]["ocr"] = ocr
     before = _state(store)
-    assert refresh_all_from_disk(store, str(tmp_path)) == {"refreshed": [], "skipped": ["doc.txt"]}
+    assert _refresh(store, tmp_path) == {"refreshed": [], "skipped": ["doc.txt"]}
     assert _state(store) == before
 
 
@@ -128,7 +133,7 @@ def test_refresh_keeps_a_file_when_the_library_is_full(tmp_path, monkeypatch):
     store = _seed_store("f1", "doc.txt", SAMPLE)
     before = _state(store)
     monkeypatch.setattr(store_module, "MAX_TOTAL_CHUNKS", 0)
-    assert refresh_all_from_disk(store, str(tmp_path))["skipped"] == ["doc.txt"]
+    assert _refresh(store, tmp_path)["skipped"] == ["doc.txt"]
     assert _state(store) == before
 
 
@@ -136,7 +141,30 @@ def test_refresh_reads_the_saved_copy_and_keeps_the_upload_date(tmp_path):
     save_uploaded_file(b"Kilo lima mike november oscar papa quebec romeo.", "f1", "txt", str(tmp_path))
     store = _seed_store("f1", "doc.txt", SAMPLE)
     store.files["f1"]["uploaded_at"] = "2026-01-02T03:04:05+00:00"
-    assert refresh_all_from_disk(store, str(tmp_path))["refreshed"] == ["doc.txt"]
+    assert _refresh(store, tmp_path)["refreshed"] == ["doc.txt"]
     assert "Kilo" in store.chunks[0]["text"] and "Alpha" not in store.chunks[0]["text"]
     assert store.files["f1"]["uploaded_at"] == "2026-01-02T03:04:05+00:00"
     assert store.files["f1"]["chunk_count"] == len(store.chunks)
+
+
+def test_a_file_removed_while_it_is_read_again_stays_removed(tmp_path):
+    save_uploaded_file(SAMPLE, "f1", "txt", str(tmp_path))
+    store = _seed_store("f1", "doc.txt", SAMPLE)
+    saved = []
+
+    async def save(file_id):
+        saved.append(file_id)
+
+    summary = _refresh(store, tmp_path, embed=lambda chunks: store.delete_file("f1"), save=save)
+    assert summary == {"refreshed": [], "skipped": []}
+    assert store.is_empty() and saved == []
+
+
+def test_a_failed_save_is_reported(tmp_path):
+    save_uploaded_file(SAMPLE, "f1", "txt", str(tmp_path))
+
+    async def save(file_id):
+        raise RuntimeError("database gone")
+
+    summary = _refresh(_seed_store("f1", "doc.txt", SAMPLE), tmp_path, save=save)
+    assert summary["sync_errors"] == [{"file": "doc.txt", "error": "database gone"}]

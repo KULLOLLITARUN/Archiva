@@ -331,17 +331,22 @@ def db_soft_delete_document(doc_id: str) -> int:
 
 
 def db_delete_document(doc_id: str) -> int:
+    """db_delete_documents() for one document."""
+    return db_delete_documents([doc_id])
+
+
+def db_delete_documents(doc_ids: List[str]) -> int:
     """
-    Delete a document's chunks and soft-delete its row in ONE transaction,
+    Delete the documents' chunks and soft-delete their rows in ONE transaction,
     bumping store_version once. Returns the new version.
     """
     with get_db() as db:
-        db.execute("DELETE FROM chunks WHERE file_id = %s", (doc_id,))
+        db.execute("DELETE FROM chunks WHERE file_id = ANY(%s)", (doc_ids,))
         db.execute(
             """UPDATE documents SET is_deleted = true, deleted_at = now(),
                       ocr_worker = NULL, ocr_heartbeat = NULL
-               WHERE id = %s""",
-            (doc_id,),
+               WHERE id = ANY(%s)""",
+            (doc_ids,),
         )
         return _bump_version(db)
 

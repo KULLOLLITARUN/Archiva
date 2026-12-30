@@ -38,7 +38,7 @@ from db.postgres import (
     db_log_feedback, db_get_system_stats,
 )
 from db.store_sync import (
-    load_store_from_postgres, sync_file_to_postgres, delete_file_from_postgres,
+    load_store_from_postgres, sync_file_to_postgres, delete_file_from_postgres, delete_files_from_postgres,
     register_pending_document, synchronizer,
 )
 from models.schemas import (
@@ -629,19 +629,13 @@ async def upload_file(
             print(f"[WARN] Failed to persist uploaded file {filename!r} for reingestion: {exc}")
 
         try:
-            await loop.run_in_executor(None, sync_file_to_postgres, store, file_id)
+            kept = await _save_added_file(file_id)
         except Exception as exc:
             return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
                                   status="error",
                                   message=f"Indexed but failed to persist to database: {exc}")
 
-        if file_id not in store.files:
-            # Removed (e.g. "clear all") while it was being saved. The save may
-            # have come last, and would bring the document back on a restart.
-            try:
-                delete_file_from_postgres(file_id)
-            except Exception as exc:
-                print(f"[WARN] Failed to persist deletion of {file_id!r}: {exc}")
+        if not kept:
             return UploadResponse(filename=filename, file_id="", chunk_count=0, status="error",
                                   message="The file was removed before its upload finished.")
 
@@ -652,6 +646,24 @@ async def upload_file(
 
     return UploadResponse(filename=filename, file_id=file_id, chunk_count=len(chunks),
                           status="ok", message=f"Successfully indexed {len(chunks)} chunks.")
+
+
+async def _save_added_file(file_id: str) -> bool:
+    """
+    Write a file that is in memory to Postgres, off the event loop. False if it
+    was removed (e.g. "clear all") meanwhile. Call inside write_guard().
+    """
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, sync_file_to_postgres, store, file_id)
+    if file_id in store.files:
+        return True
+    # The save may have come after the removal, and would bring the document
+    # back on a restart.
+    try:
+        await loop.run_in_executor(None, delete_file_from_postgres, file_id)
+    except Exception as exc:
+        print(f"[WARN] Failed to persist deletion of {file_id!r}: {exc}")
+    return False
 
 
 def _already_here(content_hash: str, filename: str) -> Optional[UploadResponse]:
@@ -684,6 +696,12 @@ class _UnreadableUpload(Exception):
 
 # One file at a time: several at once would compete with questions for the processor.
 _upload_reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="upload")
+
+
+# One /reload or re-reading of the stored files at a time: a second one waits,
+# and then finds nothing left to do.
+_library_job = asyncio.Lock()
+_times_cleared = 0      # lets a running /reload notice that the library was cleared
 
 
 def precompute_embeddings(chunks: list) -> None:
@@ -893,51 +911,63 @@ async def reload_docs(request: Request) -> dict:
         if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
     )
 
+    loop = asyncio.get_running_loop()
     loaded = skipped = failed = 0
     log: list = []
 
-    for filepath in doc_files:
-        filename = filepath.name
-        try:
-            content = filepath.read_bytes()
-        except Exception as exc:
-            log.append({"file": filename, "status": "error", "msg": str(exc)}); failed += 1; continue
+    def read(filepath):
+        content = filepath.read_bytes()
+        return content, compute_hash(content)
 
-        if len(content) > MAX_UPLOAD_BYTES:
-            log.append({"file": filename, "status": "error",
-                       "msg": f"too large ({len(content):,} bytes, max {MAX_UPLOAD_BYTES:,})"})
-            failed += 1; continue
+    async with _library_job:
+        clears = _times_cleared
+        for filepath in doc_files:
+            filename = filepath.name
+            try:
+                content, content_hash = await loop.run_in_executor(None, read, filepath)
+            except Exception as exc:
+                log.append({"file": filename, "status": "error", "msg": str(exc)}); failed += 1; continue
 
-        content_hash = compute_hash(content)
-        if content_hash in store.file_hash_map:
-            log.append({"file": filename, "status": "skipped", "msg": "duplicate"}); skipped += 1; continue
+            if len(content) > MAX_UPLOAD_BYTES:
+                log.append({"file": filename, "status": "error",
+                           "msg": f"too large ({len(content):,} bytes, max {MAX_UPLOAD_BYTES:,})"})
+                failed += 1; continue
 
-        try:
-            pages = parse_file(content, filename)
-        except Exception as exc:
-            log.append({"file": filename, "status": "error", "msg": f"parse: {exc}"}); failed += 1; continue
+            if content_hash in store.file_hash_map:
+                log.append({"file": filename, "status": "skipped", "msg": "duplicate"}); skipped += 1; continue
 
-        file_id   = str(uuid.uuid4())
-        file_type = filepath.suffix.lower().lstrip(".")
+            file_id   = str(uuid.uuid4())
+            file_type = filepath.suffix.lower().lstrip(".")
 
-        try:
-            chunks = chunk_document(pages=pages, file_id=file_id,
-                                    filename=filename, file_type=file_type)
-        except Exception as exc:
-            log.append({"file": filename, "status": "error", "msg": f"chunk: {exc}"}); failed += 1; continue
+            try:
+                chunks = await loop.run_in_executor(
+                    _upload_reader, _read_upload, content, filename, file_id, file_type)
+            except _UnreadableUpload as exc:
+                log.append({"file": filename, "status": "error", "msg": str(exc)}); failed += 1; continue
 
-        if not chunks:
-            log.append({"file": filename, "status": "error", "msg": "no chunks"}); failed += 1; continue
+            if _times_cleared != clears:
+                # Carrying on would fill the library the user has just emptied.
+                log.append({"file": filename, "status": "stopped", "msg": "the library was cleared"}); break
 
-        _, add_status = store.add_file(file_id=file_id, filename=filename,
-                                       content_hash=content_hash, chunks=chunks, file_type=file_type)
-        if add_status == "ok":
-            sync_file_to_postgres(store, file_id)
-            log.append({"file": filename, "status": "ok", "chunks": len(chunks)}); loaded += 1
-        elif add_status == "duplicate":
-            log.append({"file": filename, "status": "skipped", "msg": "duplicate"}); skipped += 1
-        else:
-            log.append({"file": filename, "status": "limit"}); break
+            if not chunks:
+                log.append({"file": filename, "status": "error", "msg": "no chunks"}); failed += 1; continue
+
+            with synchronizer.write_guard():
+                _, add_status = store.add_file(file_id=file_id, filename=filename,
+                                               content_hash=content_hash, chunks=chunks, file_type=file_type)
+                if add_status == "duplicate":
+                    log.append({"file": filename, "status": "skipped", "msg": "duplicate"}); skipped += 1; continue
+                if add_status != "ok":
+                    log.append({"file": filename, "status": "limit"}); break
+                try:
+                    kept = await _save_added_file(file_id)
+                except Exception as exc:
+                    log.append({"file": filename, "status": "error",
+                                "msg": f"indexed but not saved to the database: {exc}"}); failed += 1; continue
+            if kept:
+                log.append({"file": filename, "status": "ok", "chunks": len(chunks)}); loaded += 1
+            else:
+                log.append({"file": filename, "status": "skipped", "msg": "removed meanwhile"}); skipped += 1
 
     return {"status": "done", "loaded": loaded, "skipped": skipped, "failed": failed,
             "total_files": len(store.files), "total_chunks": store.total_chunks(), "log": log}
@@ -1251,32 +1281,28 @@ async def admin_process_reingestion_queue(request: Request) -> dict:
     they do (or once parsing/chunking logic improves), a refresh is one
     call away instead of nothing at all.
     """
-    entries = 0
-    if os.path.exists(REINGESTION_QUEUE_PATH):
+    def queued() -> list:
+        if not os.path.exists(REINGESTION_QUEUE_PATH):
+            return []
         with open(REINGESTION_QUEUE_PATH, "r", encoding="utf-8") as f:
-            entries = sum(1 for line in f if line.strip())
+            return [line for line in f if line.strip()]
 
-    if entries == 0:
-        return {"processed_queue_entries": 0, "refreshed": [], "skipped": [],
-                "message": "Queue is empty — nothing to process."}
+    async with _library_job:
+        entries = len(queued())
+        if entries == 0:
+            return {"processed_queue_entries": 0, "refreshed": [], "skipped": [],
+                    "message": "Queue is empty — nothing to process."}
 
-    summary = refresh_all_from_disk(store, UPLOADED_DOCS_DIR)
+        # Each file is saved as soon as it is replaced, so the refresh is
+        # durable, not just in-memory until the next restart.
+        summary = await refresh_all_from_disk(
+            store, UPLOADED_DOCS_DIR, executor=_upload_reader,
+            embed=precompute_embeddings, save=_save_added_file)
 
-    # refresh_all_from_disk() already replaced each refreshed file's chunks
-    # in the in-memory store; sync those new chunks to Postgres so the
-    # refresh is durable, not just in-memory until the next restart.
-    sync_errors = []
-    for filename in summary["refreshed"]:
-        matching_ids = [fid for fid, rec in store.files.items() if rec["filename"] == filename]
-        for file_id in matching_ids:
-            try:
-                sync_file_to_postgres(store, file_id)
-            except Exception as exc:
-                sync_errors.append({"file": filename, "error": str(exc)})
-    if sync_errors:
-        summary["sync_errors"] = sync_errors
-
-    open(REINGESTION_QUEUE_PATH, "w").close()  # clear queue after processing
+        # Questions are answered meanwhile and may have queued more: keep those.
+        later = queued()[entries:]
+        with open(REINGESTION_QUEUE_PATH, "w", encoding="utf-8") as f:
+            f.writelines(later)
 
     return {"processed_queue_entries": entries, **summary}
 
@@ -1323,36 +1349,37 @@ async def admin_delete_all_documents(request: Request):
 @limiter.limit("5/minute")
 async def clear_all_documents(request: Request):
     """Delete ALL documents from the store."""
-    count = len(store.files) + len(store.pending)
-    file_ids_in_store = list(store.files.keys()) + list(store.pending.keys())
+    global _times_cleared
+    loop = asyncio.get_running_loop()
 
-    store.pending.clear()   # also cancels any in-flight OCR jobs
-    store.files.clear()
-    store.chunks.clear()
-    store.file_hash_map.clear()
-    store._chunk_hashes.clear()
-    store._rebuild_index()
+    # Documents in Postgres that aren't in memory (e.g. after a failed sync) go
+    # too. Listed first: afterwards the list could hold a file added since.
+    in_postgres = [d["id"] for d in await loop.run_in_executor(None, db_list_all_documents)
+                   if not d["is_deleted"]]
 
-    for file_id in file_ids_in_store:
-        try:
-            delete_file_from_postgres(file_id)
-        except Exception as exc:
-            print(f"[WARN] Failed to persist deletion of {file_id!r}: {exc}")
+    # In memory now, in Postgres a moment later: a reload in between would
+    # bring everything back.
+    with synchronizer.write_guard():
+        file_ids = set(in_postgres) | set(store.files) | set(store.pending)
+        _times_cleared += 1
+        store.pending.clear()   # also cancels any in-flight OCR jobs
+        store.files.clear()
+        store.chunks.clear()
+        store.file_hash_map.clear()
+        store._chunk_hashes.clear()
+        store._rebuild_index()
 
-    # Catch any documents that exist in Postgres but weren't in the
-    # in-memory store (e.g. a prior sync failure) so clear-all is thorough.
-    stray = [d for d in db_list_all_documents() if not d["is_deleted"]]
-    for d in stray:
-        try:
-            delete_file_from_postgres(d["id"])
-        except Exception as exc:
-            print(f"[WARN] Failed to persist deletion of {d['id']!r}: {exc}")
+        if file_ids:
+            try:
+                await loop.run_in_executor(None, delete_files_from_postgres, list(file_ids))
+            except Exception as exc:
+                print(f"[WARN] Failed to persist clearing the library: {exc}")
 
     # Only documents that were live: the full row list also holds every
     # document removed earlier, which used to inflate this number.
     return {
         "deleted": True,
-        "count": count + len(stray),
+        "count": len(file_ids),
         "message": f"Cleared all documents and chunks. Ready for fresh document ingestion!"
     }
 
