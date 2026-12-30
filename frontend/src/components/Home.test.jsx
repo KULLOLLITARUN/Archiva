@@ -128,16 +128,19 @@ describe('Home', () => {
     })
 
     it('keeps moving while a ready PDF is read in detail, and stops when that ends', () => {
-      const pdf = (state, progress) => ({ docsInfo: library([doc('p1', 'book.pdf', { chunk_count: 855, reread: { state, progress } })]) })
+      const pdf = (state, progress) => ({ docsInfo: library([doc('p1', 'book.pdf', { chunk_count: 855, reread: { state, progress },
+        reading_page: progress && { page: progress[0], text: `Text of page ${progress[0]}.` } })]) })
       const view = home(pdf('reading', [40, 200]))
       expect(caption(view).replace(/\u00a0/g, ' ')).toBe('book.pdfDetailed reading: 40 of 200 pages')
       expect(front(view).querySelector('.light')).not.toBeNull()
-      expect(front(view)).toHaveTextContent('First line of book.pdf.')
+      expect(front(view)).toHaveTextContent('book.pdf, page 40Text of page 40.')      // not the first page all along
       expect(view.container.querySelector('.turned')).toBeNull()
       again(view, pdf('reading', [41, 200]))
-      expect(view.container.querySelector('.turned')).not.toBeNull()
+      expect(front(view)).toHaveTextContent('Text of page 41.')
+      expect(view.container.querySelector('.turned')).toHaveTextContent('Text of page 40.')
       again(view, pdf('done', null))
       expect(view.container.querySelector('.turned, .light')).toBeNull()
+      expect(front(view)).toHaveTextContent('First line of book.pdf.')
       expect(caption(view)).toBe('book.pdf855 passages')
     })
 
