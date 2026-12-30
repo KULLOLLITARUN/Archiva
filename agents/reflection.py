@@ -23,10 +23,10 @@ Original design principles retained:
 
 import math
 import re
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 
 from config import GROQ_STRONG, MIN_OVERLAP_RATIO, STOPWORDS
-from agents.table_lookup import asked_difference, confirmed_by_row, numbers_from_another_row, numbers_from_another_year
+from agents.table_lookup import asked_difference, asked_pair, confirmed_by_row, numbers_from_another_row, numbers_from_another_year
 
 # ── Named constants ────────────────────────────────────────────────────────────
 
@@ -308,6 +308,24 @@ def without_restated(ungrounded: Set[str], stated: Set[str], asked: Set[str]) ->
     return ungrounded - asked if stated - asked - ungrounded else ungrounded
 
 
+def _numbers_with_context(text: str, source: str) -> List[tuple]:
+    """(match, value or None, is a percentage, is in the source) for every number in *text*."""
+    in_source = set(_extract_numbers(_normalize_number_text(source)))
+    found = []
+    for match in _NUMBER_PATTERN.finditer(text):
+        number = match.group().replace(",", "").rstrip("%")
+        percent = text[match.end():match.end() + 2].lstrip().startswith("%")
+        known = number in in_source or number + "%" in in_source
+        found.append((match, _plain_numeric_value(number), percent, known))
+    return found
+
+
+def _blank(text: str, spans: List[Tuple[int, int]]) -> str:
+    for start, end in reversed(spans):
+        text = text[:start] + " " + text[end:]
+    return text
+
+
 _DIFFERENCE_REACH: int = 4      # how many numbers away, on either side, the two may be
 
 
@@ -324,15 +342,7 @@ def without_checked_differences(text: str, source: str, question: str = "") -> s
     a made-up number would pass too.
     """
     asked_for = asked_difference(question, source)
-    in_source = set(_extract_numbers(_normalize_number_text(source)))
-    found = []      # (match, value, is a percentage, is in the source)
-    for match in _NUMBER_PATTERN.finditer(text):
-        after = text[match.end():match.end() + 2].lstrip()
-        number = match.group().replace(",", "").rstrip("%")
-        percent = after.startswith("%")
-        known = number in in_source or number + "%" in in_source
-        found.append((match, _plain_numeric_value(number), percent, known))
-
+    found = _numbers_with_context(text, source)
     spans = []
     for i, (match, value, percent, known) in enumerate(found):
         if value is None or known:
@@ -348,9 +358,73 @@ def without_checked_differences(text: str, source: str, question: str = "") -> s
             for a, pa in shown for b, pb in shown if a > b
         ):
             spans.append(match.span())
-    for start, end in reversed(spans):
-        text = text[:start] + " " + text[end:]
-    return text
+    return _blank(text, spans)
+
+
+_TOTAL_WORD_RE: re.Pattern = re.compile(r"\b(?:total|totals|totall?ed|altogether|combined|sum|in all|together)\b", re.IGNORECASE)
+_NAME_RE: re.Pattern = re.compile(r"\b[A-Z]\w+")
+_YEAR_VALUE = range(1900, 2101)
+_MAX_TERMS: int = 14
+
+
+def _adds_up(value: float, percent: bool, terms: List[tuple]) -> bool:
+    """True if some unbroken run of two or more of *terms* (value, percentage) adds up to *value*."""
+    for start in range(len(terms)):
+        total = terms[start][0]
+        for number, is_percent in terms[start + 1:]:
+            if is_percent != terms[start][1]:
+                break
+            total += number
+            if math.isclose(total, value, rel_tol=1e-9, abs_tol=1e-6) and percent == is_percent:
+                return True
+    return False
+
+
+def _sentence_adds_up(value: float, source: str, text: str) -> bool:
+    """
+    True if all the numbers of one source sentence add up to *value*, and *text*
+    names whatever that sentence is about: Contoso's total is not Northwind's.
+    """
+    named_in_text = {w.lower() for w in re.findall(r"\w+", text)}
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n", _join_wrapped_lines(source)):
+        names = {w.lower() for w in _NAME_RE.findall(sentence) if _filter_stopwords(w)}
+        if not names or not names <= named_in_text:
+            continue
+        values = [_plain_numeric_value(n) for n in _extract_numbers(_normalize_number_text(sentence))]
+        values = [v for v in values if v not in _YEAR_VALUE]
+        if len(values) > 1 and None not in values and math.isclose(sum(values), value, rel_tol=1e-9, abs_tol=1e-6):
+            return True
+    return False
+
+
+def without_checked_sums(text: str, source: str, question: str = "") -> str:
+    """
+    *text* without the totals that can be checked, for the output validator.
+
+    It warned about every total, right or wrong: "$50,000 (licences $42,000 +
+    support $8,000)" is not in the source. _numbers_are_grounded() accepts any
+    sum of the source's numbers, which is enough to show an answer but not to
+    call it checked, so here the numbers must be known: shown beside the total,
+    all those of one source sentence, or the two table values the question adds.
+    """
+    found = _numbers_with_context(text, source)
+    is_total = _TOTAL_WORD_RE.search(question) or _TOTAL_WORD_RE.search(text)
+    pair = asked_pair(question, source) if _TOTAL_WORD_RE.search(question) else None
+    spans = []
+    for i, (match, value, percent, known) in enumerate(found):
+        if value is None or known:
+            continue
+        sides = (found[max(0, i - _MAX_TERMS):i], found[i + 1:i + 1 + _MAX_TERMS])
+        shown = [[(v, p) for _, v, p, ok in side if ok and v is not None] for side in sides]
+        # "2023: 40, 2024: 60, total 100": the years are not part of the sum.
+        shown += [[(v, p) for v, p in side if v not in _YEAR_VALUE] for side in shown]
+        if (
+            any(_adds_up(value, percent, side) for side in shown)
+            or (not percent and pair and math.isclose(sum(pair), value, rel_tol=1e-9, abs_tol=1e-6))
+            or (not percent and is_total and _sentence_adds_up(value, source, text))
+        ):
+            spans.append(match.span())
+    return _blank(text, spans)
 
 
 def _numbers_are_grounded(answer: str, chunk_text: str, question: str = "") -> bool:
