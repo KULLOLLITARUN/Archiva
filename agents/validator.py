@@ -15,7 +15,7 @@ from typing import Dict, List
 
 from agents.reflection import (
     CITATION_RE, NOT_FOUND_RE, _filter_stopwords, answered_part, is_bare_number, strip_structural_numbers,
-    without_checked_differences, without_restated,
+    without_checked_differences, without_checked_sums, without_restated,
 )
 from agents.table_lookup import confirmed_by_row
 
@@ -27,6 +27,8 @@ _NUMBER_RE = re.compile(
 )
 
 
+_THOUSANDS_COMMA_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+
 # Meaningful words an answer must share with its sources. Short answers
 # can't reach 8 distinct words however well grounded they are ("The bank
 # is ICICI and the UPI ID is ifox@icici."), so they need half of theirs.
@@ -35,7 +37,8 @@ _MIN_OVERLAP_WORDS = 8
 
 def _extract_numbers(text: str) -> set:
     """Return the set of all number-like tokens found in *text*."""
-    return set(_NUMBER_RE.findall(text.lower()))
+    # "42,000" in the answer is the same number as "42000" in the document.
+    return set(_NUMBER_RE.findall(_THOUSANDS_COMMA_RE.sub("", text.lower())))
 
 
 def validate(answer: str, chunks: List[dict], question: str = "") -> Dict:
@@ -79,7 +82,8 @@ def validate(answer: str, chunks: List[dict], question: str = "") -> Dict:
     # A bare "$102" has no words to share; reflection accepts it by its table row.
     # "fell by 21,667 (1,791,646 minus 1,769,979)" has few; its numbers are checked.
     facts   = strip_structural_numbers(claims)
-    checked = without_checked_differences(facts, all_chunk_text, question)
+    checked = without_checked_sums(
+        without_checked_differences(facts, all_chunk_text, question), all_chunk_text, question)
     if overlap < min_overlap and checked == facts and not (is_bare_number(claims) and confirmed_by_row(
         question, claims, [c.get("_context_text") or c.get("text", "") for c in chunks],
     )):
@@ -91,7 +95,8 @@ def validate(answer: str, chunks: List[dict], question: str = "") -> Dict:
     # it is likely hallucinated — models commonly fabricate specific figures.
     # List ordinals and step/section labels aren't facts (see reflection.py).
     answer_numbers = _extract_numbers(checked)
-    chunk_numbers  = _extract_numbers(all_chunk_text)
+    # Also as written: "100,200,300" may be a list rather than one number.
+    chunk_numbers  = _extract_numbers(all_chunk_text) | set(_NUMBER_RE.findall(all_chunk_text.lower()))
     ungrounded     = without_restated(answer_numbers - chunk_numbers, answer_numbers, _extract_numbers(question))
     if ungrounded:
         flagged = True

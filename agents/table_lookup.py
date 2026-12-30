@@ -210,21 +210,22 @@ def confirmed_by_row(question: str, claims: str, texts: List[str]) -> bool:
 _CELL_RE = re.compile(r"([^=,|\n]+)=([^=,|\n]*)")
 
 
-def asked_difference(question: str, source: str) -> Optional[float]:
+def asked_pair(question: str, source: str) -> Optional[Tuple[float, float]]:
     """
-    The difference between the two numbers the question compares, worked out
-    from the table, or None unless there is only one way to read the question.
+    The two table values the question compares or adds, or None unless there is
+    only one way to read the question.
 
     "How many more deaths than births did Vermont have in 2024?" names one row
     (by its first cell) and exactly two of its columns, "Births 2024" and
     "Deaths 2024". Models often give the right result without the numbers behind
-    it, so there is nothing in the answer to check it against. Which of the two
-    is larger is not checked.
+    it, so there is nothing in the answer to check it against.
     """
     asked = question.lower()
     asked_words = set(re.findall(r"\w+", asked))
     rows: Dict[str, Set[Tuple[Tuple[str, str], ...]]] = {}
     for line in source.lower().splitlines():
+        if "=" not in line:
+            continue
         cells = tuple((k.strip(), v.strip()) for k, v in _CELL_RE.findall(line))
         if len(cells) < 3:
             continue
@@ -243,4 +244,10 @@ def asked_difference(question: str, source: str) -> Optional[float]:
             if not re.fullmatch(r"-?\d+(?:\.\d+)?", value):
                 return None
             values.append(float(value))
-    return abs(values[0] - values[1]) if len(values) == 2 else None
+    return (values[0], values[1]) if len(values) == 2 else None
+
+
+def asked_difference(question: str, source: str) -> Optional[float]:
+    """The difference between the asked_pair(). Which one is larger is not checked."""
+    pair = asked_pair(question, source)
+    return abs(pair[0] - pair[1]) if pair else None
