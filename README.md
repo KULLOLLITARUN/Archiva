@@ -496,8 +496,11 @@ plus its answer if there is one.
 ## Running multiple workers
 
 ```bash
-uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
+uvicorn main:app --host 127.0.0.1 --port 8000 --workers 4
 ```
+
+`127.0.0.1` keeps the backend on this computer. With `--host 0.0.0.0`, every
+device on the network can read and delete documents, because there is no login.
 
 Every worker keeps its own in-memory store for fast retrieval. What keeps
 them consistent:
@@ -525,7 +528,7 @@ least share the `uploaded_docs/` directory.
 | Dense retrieval is exact brute-force cosine, no ANN index (pgvector or otherwise) | Sub-millisecond at the current chunk cap; avoids graph tuning/tombstoning and a new native dependency (pgvector has no official Windows binary — see `db/schema.sql`) | `MAX_TOTAL_CHUNKS` is raised well past its current default (tens of thousands of chunks) |
 | OCR covers scanned **PDFs** only (not standalone images), capped at `OCR_MAX_PAGES` pages, and low-confidence lines are dropped rather than indexed | Dropping beats indexing noise: garbled text that BM25/dense search happily retrieves invites hallucination. Standalone image upload wasn't needed yet | Image files become an input source, or scans need better accuracy (swap the engine in `ingestion/ocr.py`; it is one function) |
 | Each worker holds its own full in-memory copy of the store; workers must share one host (or at least the `uploaded_docs/` directory) and one Postgres | In-memory retrieval stays sub-millisecond; workers stay consistent by polling a Postgres version counter (see [Running multiple workers](#running-multiple-workers)). Memory is multiplied by the worker count | Corpus or worker count makes N copies too expensive, or workers must span hosts — retrieval would then need to query Postgres per request (needs an ANN index) and uploads need shared storage |
-| No auth on any endpoint, including destructive ones (`/documents/clear-all`) | Intentional — this is the "open/no-auth edition," see `main.py`'s module docstring | Never, unless the deployment model changes (e.g. public-facing) — then auth needs to be designed in, not bolted on |
+| No auth on any endpoint, including destructive ones (`/documents/clear-all`) | Intentional — this is the "open/no-auth edition," see `main.py`'s module docstring. Two limits make up for some of it: the start scripts listen on this computer only, and requests from web pages not in `ALLOWED_ORIGINS` are refused. Neither replaces a login | Never, unless the deployment model changes (e.g. public-facing) — then auth needs to be designed in, not bolted on |
 | Multi-hop chains are capped at 4 steps, and a step can only depend on an *earlier* step's answer | Each hop is a full retrieve→generate→reflect pass, so cost and latency grow per hop, and the Groq token budget is tight | Real questions routinely need longer chains, or steps that depend on several earlier answers at once (would need a proper plan-and-execute graph) |
 
 Tables in PDF/DOCX/CSV are extracted with real structure (not flattened
