@@ -11,7 +11,7 @@ failures before ever returning an answer.
 > before deploying it anywhere other endpoints can reach.
 
 CI: 1,047 backend tests (Python 3.10 and 3.12, with a real Postgres service)
-and 217 frontend tests run on every push to `main` and every pull request via
+and 222 frontend tests run on every push to `main` and every pull request via
 `.github/workflows/tests.yml`. No Groq API key is required: every LLM call in
 the suite is mocked.
 
@@ -229,7 +229,7 @@ rag_agentic/
 │
 ├── docs/                    ← setup guide, architecture diagram
 │
-└── frontend/                ← React + Vite UI, with its own 217 tests
+└── frontend/                ← React + Vite UI, with its own 222 tests
 ```
 
 ---
@@ -327,7 +327,7 @@ explanations. The most commonly tuned:
 ```bash
 pip install -r requirements.txt   # includes pytest
 pytest -v                          # 1,047 tests, no API key needed
-(cd frontend && npm test)          # 217 frontend tests
+(cd frontend && npm test)          # 222 frontend tests
 python eval/run_eval.py            # retrieval-quality report (BM25 + hybrid/dense)
 python eval/run_public_eval.py     # harder: 68 questions on long public documents
 ```

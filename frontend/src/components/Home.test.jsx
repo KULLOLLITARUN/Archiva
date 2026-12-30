@@ -83,6 +83,54 @@ describe('Home', () => {
     expect(screen.queryByText('Add your first document')).not.toBeInTheDocument()
     unmount()
     home({ docsInfo: library([doc('s1', 'scan.pdf', { status: 'processing' })]) })
-    expect(screen.getByRole('heading', { name: 'Reading your documents' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Reading your document' })).toBeInTheDocument()
+  })
+
+  describe('a document on its way in', () => {
+    const scan = more => doc('s1', 'scan.pdf', { status: 'processing', chunk_count: 0, ...more })
+    const caption = view => view.container.querySelector('figcaption').textContent
+    const front = view => [...view.container.querySelectorAll('.sheet:not(.turned)')].find(s => s.style.getPropertyValue('--k') === '0')
+    const again = (view, props) => view.rerender(<Home topics={topics} topicsLoaded docsLoaded busy={false} onSend={() => {}} {...props} />)
+
+    it('lands on the stack while it is uploaded, even in an empty library', () => {
+      const view = home({ docsInfo: library([]), sending: ['new.docx'] })
+      expect(screen.getByRole('heading', { name: 'Reading your document' })).toBeInTheDocument()
+      expect(caption(view)).toBe('new.docxUploading…')
+      expect(front(view)).toHaveClass('incoming', 'is-sending')
+    })
+
+    it('shows the page the server is on, and turns it when that changes', () => {
+      const view = home({ docsInfo: library([scan({ progress: null })]) })
+      expect(caption(view)).toBe('scan.pdfQueued for OCR')
+      again(view, { docsInfo: library([scan({ progress: [0, 3] })]) })
+      expect(caption(view)).toBe('scan.pdfReading page 1 of 3')
+      expect(view.container.querySelector('.turned')).toBeNull()      // no page has been read yet
+      again(view, { docsInfo: library([scan({ progress: [1, 3] })]) })
+      expect(caption(view)).toBe('scan.pdfReading page 2 of 3')
+      expect(view.container.querySelector('.turned')).not.toBeNull()
+    })
+
+    it('leaves the other documents to ask about, and stays in front once it is ready', () => {
+      const view = home({ docsInfo: library([LEAVE, scan({ progress: [0, 3] })]) })
+      expect(screen.getByLabelText('Ask your document')).toBeInTheDocument()
+      expect(screen.getByText(/is still being read/)).toHaveTextContent('“scan.pdf” is still being read. You can already ask about the rest.')
+      again(view, { docsInfo: library([LEAVE, doc('s1', 'scan.pdf')]) })
+      expect(caption(view)).toBe('scan.pdf3 passages')
+      expect(screen.queryByText(/is still being read/)).not.toBeInTheDocument()
+    })
+
+    it('makes room for the document a question is about, and comes back', () => {
+      const view = home({ docsInfo: library([LEAVE, VENDORS, scan({ progress: [0, 3] })]) })
+      fireEvent.focus(screen.getByRole('button', { name: /Who supplies Atlas/ }))
+      expect(caption(view)).toBe('vendors.pdf3 passages')
+      fireEvent.pointerLeave(view.container.querySelector('.qs'))
+      expect(caption(view)).toBe('scan.pdfReading page 1 of 3')
+    })
+
+    it('stays, greyed, with the reason when it is the only one and can’t be read', () => {
+      const view = home({ docsInfo: library([scan({ status: 'failed', message: 'OCR found no readable text' })]) })
+      expect(caption(view)).toBe('scan.pdfOCR found no readable text')
+      expect(front(view)).toHaveClass('is-failed')
+    })
   })
 })

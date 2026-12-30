@@ -304,6 +304,7 @@ export default function App() {
 
   // "Add documents" on Home: the library's file picker.
   const uploadRef = useRef(null)
+  const [sending, setSending] = useState([])      // names of the files being uploaded
   const addDocs = useCallback(() => uploadRef.current?.(), [])
 
   const busy = isLoading || messages.some(m => m.streaming) || !backendReady
@@ -332,6 +333,7 @@ export default function App() {
           onDocsChanged={docsChanged}
           toast={toast}
           uploadRef={uploadRef}
+          onSending={setSending}
           onPickDoc={pickDoc}
           pickedId={hasMessages ? null : homeDoc?.file_id}
           cited={cited}
@@ -365,7 +367,7 @@ export default function App() {
             inlineSource={narrow ? source : null}
             onSelect={citeAnswer}
             onCite={citeAnswer}
-            home={{ topicsLoaded, docsLoaded, doc: homeDoc, onAllDocs: () => setHomeDocId(null), onAddDocs: addDocs }}
+            home={{ topicsLoaded, docsLoaded, sending, doc: homeDoc, onAllDocs: () => setHomeDocId(null), onAddDocs: addDocs }}
           />
 
           {hasMessages && (

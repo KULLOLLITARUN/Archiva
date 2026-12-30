@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="paper">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archiva mock-up: reading a document</title>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400..700&family=STIX+Two+Text:wght@400..700&display=swap" rel="stylesheet">
+<style>
+/* Colours, type and the page stack are the app's own (frontend/src/styles.css). */
+:root { --paperink: #1d1a26; --papersoft: #5b5768; --f-ui: 'Schibsted Grotesk', system-ui, sans-serif; --f-page: 'STIX Two Text', Georgia, serif; --turn: cubic-bezier(.2, .75, .2, 1); }
+[data-theme="paper"] { --rail: #e5eefd; --rail2: #c6dafc; --railink: #0d2148; --railsoft: #44588a; --railline: #c0d1f0; --chip: #1455d9; --stage: #1450c8; --lit: #3570e2; --stagesoft: #dbe7ff; --bg: #fff; --ink: #0d1f43; --soft: #4a5a80; --line: #d8e2f3; --tint: #1450c8; --shade: rgba(10, 35, 95, .4); --paper: #fff; --bad: #932806; --scan: #1455d9; color-scheme: light; }
+[data-theme="ink"] { --rail: #0b1934; --rail2: #1b3768; --railink: #fff; --railsoft: #adc2ea; --railline: rgba(170, 200, 255, .2); --chip: #fff; --stage: #103b92; --lit: #2f6bdc; --stagesoft: #d3e1ff; --bg: #111b2e; --ink: #e9f0ff; --soft: #aabbdc; --line: #293b5a; --tint: #0b2050; --shade: rgba(0, 5, 20, .6); --paper: #edf1f8; --bad: #ffb99f; --scan: #2a65e6; color-scheme: dark; }
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { display: grid; grid-template: minmax(0, 1fr) auto / 284px minmax(0, 1fr); font: 16px/1.5 var(--f-ui); color: var(--ink); background: var(--bg); }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--chip); outline-offset: 2px; border-radius: 4px; }
+
+/* Library column */
+.rail { padding: 18px 14px; color: var(--railink); background: var(--rail); }
+.brand { display: flex; align-items: center; gap: 12px; padding: 0 10px 18px; font-size: 22px; font-weight: 700; }
+.brand svg { width: 27px; fill: var(--chip); }
+.count { display: flex; justify-content: space-between; padding: 0 10px 8px; font-size: 15px; color: var(--railsoft); }
+.doc { padding: 9px 10px; border-radius: 6px; line-height: 1.3; }
+.doc b { display: block; font-size: 15.5px; font-weight: 600; overflow-wrap: anywhere; }
+.doc span { font-size: 14px; color: var(--railsoft); }
+.doc.bad span { font-weight: 500; color: var(--bad); }
+.progress { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--railline); overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--chip); transition: width .6s; }
+.progress.wait i { width: 35%; animation: sweep 1.6s ease-in-out infinite; }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+/* Home */
+.home { position: relative; display: grid; grid-template: minmax(330px, auto) 1fr / minmax(0, 1fr) 420px; overflow: auto; }
+.stage { grid-area: 1 / 1 / 2 / 3; padding: 76px 470px 28px 56px; color: #fff; background: radial-gradient(520px 420px at calc(100% - 230px) 58%, var(--lit), transparent), var(--stage); }
+h1 { max-width: 720px; margin-bottom: 14px; font-size: 40px; font-weight: 650; line-height: 1.12; letter-spacing: -.022em; overflow-wrap: anywhere; }
+.say { max-width: 520px; min-height: 54px; font-size: 18px; color: var(--stagesoft); }
+.ask { display: flex; max-width: 720px; margin-top: 18px; padding: 7px 7px 7px 20px; align-items: center; justify-content: space-between; font-size: 21px; color: var(--papersoft); background: var(--paper); border-radius: 8px; box-shadow: 0 14px 30px -10px rgba(10, 0, 20, .5); }
+.ask b { padding: 12px 26px; font-size: 17px; font-weight: 650; color: #fff; background: #1455d9; border-radius: 5px; }
+.under { grid-area: 2 / 1; max-width: 760px; padding: 34px 0 40px 56px; color: var(--soft); }
+
+/* The stack */
+.show { grid-area: 1 / 2 / 3 / 3; justify-self: center; width: 296px; margin: 56px 64px 30px 0; perspective: 1500px; perspective-origin: 40% 30%; }
+.stack { position: relative; height: 392px; transform-style: preserve-3d; transform: rotateX(-7deg) rotateY(-27deg); }
+.stack::after { content: ""; position: absolute; left: -4%; bottom: -26px; width: 108%; height: 260px; transform-origin: 50% 100%; transform: rotateX(90deg); background: var(--shade); filter: blur(22px); }
+.sheet { position: absolute; inset: 0; transform-style: preserve-3d; transform-origin: 0 50%; transform: translateZ(calc(var(--k) * -58px)); box-shadow: 0 0 0 .5px var(--shade); transition: transform .7s var(--turn), opacity .35s; }
+.sheet::before { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 9px; transform-origin: 100% 50%; transform: rotateY(90deg); background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--tint) 24%, #fff) 0 1px, color-mix(in srgb, var(--tint) 5%, #fff) 1px 2.5px); }
+.face { position: absolute; inset: 0; padding: 24px 24px 0; overflow: hidden; color: var(--paperink); background: var(--paper); font: 13.5px/1.5 var(--f-page); }
+.face::after { content: ""; position: absolute; inset: 0; background: var(--tint); opacity: calc(var(--k) * .11); transition: opacity .7s; }
+.fname { display: block; margin-bottom: 14px; font: 600 13.5px/1.3 var(--f-ui); color: var(--papersoft); overflow-wrap: anywhere; }
+
+/* Lines of a page: pale until the reading light has passed over them. */
+.lines { display: grid; gap: 11px; }
+.lines i { position: relative; display: block; height: 7px; width: var(--w); border-radius: 1px; background: color-mix(in srgb, var(--tint) 11%, var(--paper)); }
+.lines i::after { content: ""; position: absolute; inset: 0; border-radius: 1px; background: color-mix(in srgb, var(--tint) 62%, var(--paper)); transform: scaleX(0); transform-origin: 0 50%; }
+.lines i.gap { margin-top: 10px; }
+.light { position: absolute; left: 0; right: 0; top: 0; height: 64px; opacity: 0; border-bottom: 2.5px solid var(--scan); background: linear-gradient(transparent, color-mix(in srgb, var(--scan) 20%, transparent)); }
+
+/* sending: the sheet comes down onto the stack */
+.is-sending .new { animation: arrive .9s var(--turn) both; }
+@keyframes arrive { from { transform: translate3d(70px, -250px, 190px) rotateZ(9deg); opacity: 0; } }
+/* queued: lies still. A slow lift says it is waiting, not stuck. */
+.is-queued .new { animation: wait 2.8s ease-in-out infinite; }
+@keyframes wait { 50% { transform: translateZ(16px); } }
+/* reading: one pass of the light for each page, and lines darken behind it */
+.is-reading .light { animation: read var(--pass) linear infinite; }
+.is-reading .lines i::after { animation: ink var(--pass) linear infinite; animation-delay: calc(var(--at) * var(--pass)); animation-fill-mode: both; }
+@keyframes read { 0% { transform: translateY(-64px); opacity: 1; } 88% { transform: translateY(330px); opacity: 1; } 94%, 100% { transform: translateY(330px); opacity: 0; } }
+@keyframes ink { 0% { transform: scaleX(0); } 7%, 100% { transform: scaleX(1); } }
+/* A page read: it turns over and goes to the back. */
+.sheet.turned { transform: translateZ(30px) rotateY(-105deg); opacity: 0; }
+.sheet .done-lines i::after { transform: none; animation: none !important; }
+.real { opacity: 0; transition: opacity .6s .15s; }
+.real b { display: block; margin-bottom: 9px; font-size: 17px; line-height: 1.25; }
+.real p { margin-bottom: 9px; }
+.is-ready .real { opacity: 1; }
+.is-ready .lines, .is-ready .light { display: none; }
+.is-failed .new { transform: translateZ(0) rotateZ(-3deg); }
+.is-failed .lines i { background: color-mix(in srgb, var(--papersoft) 22%, var(--paper)); }
+figcaption { margin: 44px 0 0 6px; text-align: center; font-size: 15px; }
+figcaption b { display: block; font-weight: 650; overflow-wrap: anywhere; }
+figcaption span { color: var(--soft); font-variant-numeric: tabular-nums; }
+
+/* Mock-up controls, not part of the design */
+.controls { grid-column: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 9px 16px; font-size: 14.5px; color: #fff; background: #1c2230; }
+.controls button { padding: 5px 12px; border-radius: 5px; box-shadow: inset 0 0 0 1px #7c869c; }
+.controls button[aria-pressed="true"] { color: #1c2230; background: #fff; }
+.controls :focus-visible { outline-color: #fff; }
+.controls span { margin-right: 4px; color: #c4cbda; }
+.controls .sep { margin-left: 14px; }
+
+@media (max-width: 1100px) {
+  body { grid-template-columns: 230px minmax(0, 1fr); }
+  .home { grid-template-columns: minmax(0, 1fr) 300px; }
+  .stage { padding-right: 320px; padding-left: 32px; } .under { padding-left: 32px; }
+  h1 { font-size: 32px; } .show { width: 200px; margin-right: 84px; } .stack { height: 290px; }
+  .lines i:nth-child(n+11) { display: none; }
+}
+@media (max-width: 760px) {
+  body { grid-template: minmax(0, 1fr) auto / 1fr; } .rail { display: none; } .controls { grid-column: 1; }
+  .home { display: block; } .stage { padding: 28px 20px 28px; } .under { padding: 20px; }
+  .show { width: 190px; margin: 40px auto 24px; } .stack { height: 250px; }
+}
+/* Without motion the lines show how much is read; the words carry the rest. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .is-reading .lines i.read::after { transform: none; }
+}
+</style>
+</head>
+<body>
+<aside class="rail">
+  <div class="brand"><svg viewBox="0 0 34 30" aria-hidden="true"><path d="M17 1 32 5v18l-15-4z" opacity=".38"/><path d="M10 4.5 25 8.5v18l-15-4z" opacity=".65"/><path d="M3 8l15 4v18L3 26z"/></svg>Archiva</div>
+  <div class="count"><span>Documents</span><span id="count"></span></div>
+  <div id="docs"></div>
+</aside>
+<main class="home">
+  <section class="stage"><h1 id="title"></h1><p class="say" id="say"></p><div class="ask" id="ask" hidden><span>Type a question</span><b>Ask</b></div></section>
+  <p class="under" id="under"></p>
+  <figure class="show">
+    <div class="stack" id="stack" aria-hidden="true"></div>
+    <figcaption role="status"><b id="cap"></b><span id="cap2"></span></figcaption>
+  </figure>
+</main>
+<nav class="controls" aria-label="Mock-up controls">
+  <span>Mock-up:</span><button id="play">Play from the start</button>
+  <span class="sep">Stop at</span><span id="states" style="display:contents"></span>
+  <button class="sep" id="more" aria-pressed="false">Library already has documents</button>
+  <button id="theme" aria-pressed="false">Dark</button>
+</nav>
+<script>
+const FILE = 'Warehouse guide.pdf', PAGES = 4, PASS = 2600, $ = id => document.getElementById(id)
+const OTHERS = [['Leave policy.docx', 6], ['Supplier contract.pdf', 14]]
+const WIDTHS = [62, 100, 94, 98, 71, 0, 48, 97, 100, 90, 55, 0, 40, 96, 88, 99, 34]
+const STATES = [['sending', 'Uploading'], ['queued', 'Waiting'], ['reading', 'Reading'], ['ready', 'Ready'], ['failed', 'Failed']]
+let state = 'sending', page = 1, more = false, timers = []
+
+const lines = () => {
+  let out = '', gap = false, n = WIDTHS.length
+  WIDTHS.forEach((w, i) => { if (!w) { gap = true; return } out += `<i class="${gap ? 'gap ' : ''}${i / n < .4 ? 'read' : ''}" style="--w:${w}%;--at:${(.13 + i / n * .72).toFixed(3)}"></i>`; gap = false })
+  return `<div class="lines">${out}</div>`
+}
+const REAL = '<div class="real"><b>Warehouse guide</b><p>This guide is for everyone who works in or visits the main hall.</p><p>Forklifts may drive at 8 km/h indoors and must stop at every marked crossing.</p><p>Fire extinguishers are checked every six months. The shift manager keeps the list.</p></div>'
+const sheet = (k, inner, cls = '') => `<div class="sheet ${cls}" style="--k:${k};z-index:${9 - k}"><div class="face">${inner}</div></div>`
+
+function draw() {
+  const back = more ? 2 : 4
+  document.body.className = `is-${state}`
+  $('stack').style.setProperty('--pass', PASS + 'ms')
+  $('stack').innerHTML = sheet(0, `<span class="fname">${FILE}</span>${lines()}${REAL}<div class="light"></div>`, 'new') +
+    Array.from({ length: back }, (_, i) => sheet(i + 1, '')).join('')
+  words()
+}
+function words() {
+  const reading = state === 'reading', name = `“${FILE}”`
+  const status = { sending: 'Uploading…', queued: 'Queued for OCR', reading: `Reading page ${page} of ${PAGES}`, ready: '9 passages', failed: 'No readable text found' }[state]
+  $('title').textContent = more ? `Ask your ${state === 'ready' ? 3 : 2} documents`
+    : { ready: 'Ask your document', failed: 'No readable document yet' }[state] || 'Reading your document'
+  $('ask').hidden = !(more || state === 'ready')
+  $('say').textContent = state === 'failed' ? `${name} could not be read. You can add another document.`
+    : state === 'ready' ? `${name} is ready.`
+      : more ? `${name} is still being read. You can ask about the others now.`
+        : 'You can ask as soon as it is ready.'
+  $('under').textContent = state === 'ready' ? 'Finding questions in your documents…' : ''
+  $('cap').textContent = FILE; $('cap2').textContent = status
+  const bar = reading ? `<div class="progress"><i style="width:${Math.max(4, (page - 1) / PAGES * 100)}%"></i></div>`
+    : state === 'sending' || state === 'queued' ? '<div class="progress wait"><i></i></div>' : ''
+  $('docs').innerHTML = (more ? OTHERS.map(([n, c]) => `<div class="doc"><b>${n}</b><span>${c} passages</span></div>`).join('') : '') +
+    `<div class="doc ${state === 'failed' ? 'bad' : ''}"><b>${FILE}</b><span>${status}</span>${bar}</div>`
+  const ready = (more ? 2 : 0) + (state === 'ready'), all = more ? 3 : 1
+  $('count').textContent = ready === all ? all : `${ready} of ${all} ready`
+  document.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === state))
+}
+const later = (fn, ms) => timers.push(setTimeout(fn, ms))
+function set(s) { state = s; page = s === 'reading' ? page : 1; draw() }
+
+// The page just read turns away, and the next one starts under the light.
+function turnPage(loop, end) {
+  later(() => {
+    if (page >= PAGES && !loop) return end()
+    const old = $('stack').querySelector('.new'), gone = old.cloneNode(true)
+    gone.classList.remove('new'); gone.querySelector('.lines').classList.add('done-lines'); gone.querySelector('.light').remove()
+    gone.style.zIndex = 20
+    page = page % PAGES + 1
+    draw(); $('stack').append(gone)
+    requestAnimationFrame(() => requestAnimationFrame(() => gone.classList.add('turned')))
+    later(() => gone.remove(), 750)
+    turnPage(loop, end)
+  }, PASS)
+}
+function stop() { timers.forEach(clearTimeout); timers = [] }
+function play() { stop(); set('sending'); later(() => set('queued'), 1500); later(() => { page = 1; set('reading'); turnPage(false, () => set('ready')) }, 4000) }
+function hold(s) { stop(); page = 1; set(s); if (s === 'reading') turnPage(true) }
+
+$('states').innerHTML = STATES.map(([s, t]) => `<button data-s="${s}">${t}</button>`).join('')
+$('states').onclick = e => e.target.dataset.s && hold(e.target.dataset.s)
+$('play').onclick = play
+$('more').onclick = e => { more = !more; e.target.setAttribute('aria-pressed', more); hold(state) }
+$('theme').onclick = e => { const dark = document.documentElement.dataset.theme !== 'ink'; document.documentElement.dataset.theme = dark ? 'ink' : 'paper'; e.target.setAttribute('aria-pressed', dark) }
+play()
+</script>
+</body>
+</html>

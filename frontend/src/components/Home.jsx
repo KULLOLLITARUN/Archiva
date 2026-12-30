@@ -2,6 +2,7 @@
  * Home.jsx: the start of a conversation. The question box, questions the
  * backend found in the documents, and the documents themselves as a stack of
  * pages. Pointing at a question brings the document it is about to the front.
+ * A document being added lands on the stack and is read there.
  */
 
 import { useEffect, useState } from 'react'
@@ -9,7 +10,7 @@ import { Plus } from 'lucide-react'
 import InputBar from './InputBar.jsx'
 import FileName from './FileName.jsx'
 import { BlankStack, DocumentStack } from './PageStack.jsx'
-import { docStatus } from '../docs.js'
+import { docStatus, incomingDoc } from '../docs.js'
 import { starterQuestions } from '../suggest.js'
 import { plural } from '../text.js'
 
@@ -28,7 +29,7 @@ function Questions({ topics, topicsLoaded, doc, onAllDocs, onSend, busy, onPoint
         {doc && <button type="button" className="link" onClick={onAllDocs}>Show all documents</button>}
       </div>
       {shown.length > 0 && (
-        <ul className="qs">
+        <ul className="qs" onPointerLeave={() => onPoint(null)}>
           {shown.map(({ prompt, file }) => (
             <li key={prompt}>
               <button type="button" onClick={() => onSend(prompt)} disabled={busy} onFocus={() => onPoint(file)}
@@ -55,10 +56,10 @@ function Questions({ topics, topicsLoaded, doc, onAllDocs, onSend, busy, onPoint
 }
 
 /** Nothing to ask yet: no documents, or none that can be read so far. */
-function Empty({ files, onAddDocs }) {
-  const reading = files.some(f => f.status === 'processing')
-  const title = reading ? 'Reading your documents' : files.length ? 'No readable document yet' : 'Add your first document'
-  const text = reading ? 'You can ask as soon as the first one is ready. The library shows how far each scan is.'
+function Empty({ files, incoming, onAddDocs }) {
+  const several = incoming?.count > 1
+  const title = incoming ? `Reading your ${several ? 'documents' : 'document'}` : files.length ? 'No readable document yet' : 'Add your first document'
+  const text = incoming ? `You can ask as soon as ${several ? 'the first one' : 'it'} is ready.`
     : files.length ? 'Nothing in the library could be read. The library says why. You can add another document.'
       : 'Then ask about it in plain words. Each answer comes with the passage it was taken from.'
   return (
@@ -71,35 +72,53 @@ function Empty({ files, onAddDocs }) {
   )
 }
 
-export default function Home({ topics, topicsLoaded, docsInfo, docsLoaded, doc = null, onAllDocs, onSend, busy, onAddDocs }) {
+export default function Home({ topics, topicsLoaded, docsInfo, docsLoaded, sending = [], doc = null, onAllDocs, onSend, busy, onAddDocs }) {
   const { files = [], total_files: total = 0 } = docsInfo
   const ready = files.filter(f => docStatus(f).tone === 'ok')
   const empty = docsLoaded && !total
+  const incoming = incomingDoc(files, sending)
+  // With nothing else to show, a scan that failed stays on the stack, greyed.
+  const failed = !incoming && !ready.length && files.find(f => f.status === 'failed')
+  const arriving = incoming || (failed ? { name: failed.filename, state: 'failed', page: 0, text: docStatus(failed).text } : null)
 
-  // The document in front: the one a question points at, else the chosen one.
+  // The document in front: the one just picked or pointed at, else the one on
+  // its way in, which stays there once it is ready.
   const [pointed, setPointed] = useState(null)
-  useEffect(() => setPointed(null), [doc])
-  const wanted = pointed || doc?.filename
+  const [latest, setLatest] = useState(null)
+  const name = incoming?.name
+  useEffect(() => { if (name) { setLatest(name); setPointed(null) } }, [name])
+  useEffect(() => setPointed(doc?.filename || null), [doc])
+  const wanted = pointed || doc?.filename || latest
   const front = Math.max(0, ready.findIndex(f => f.filename === wanted))
+  const behind = Boolean(pointed) && ready.length > 0
+  const shown = arriving && !behind ? { name: arriving.name, text: arriving.text }
+    : ready.length ? { name: ready[front].filename, text: plural(ready[front].chunk_count ?? 0, 'passage') } : null
+  // Leaving the questions (null) only matters while there is something to go back to.
+  const point = file => { if (file || incoming) setPointed(file) }
 
   return (
     <div className="home">
       <section className="stage">
-        {empty ? <Empty files={files} onAddDocs={onAddDocs} /> : (
+        {empty ? <Empty files={files} incoming={incoming} onAddDocs={onAddDocs} /> : (
           <div className="ask">
             <h1><label htmlFor="ask-home">Ask your {total > 1 ? `${total.toLocaleString()} documents` : total ? 'document' : 'documents'}</label></h1>
             <InputBar id="ask-home" onSend={onSend} busy={busy} />
+            <p className="ask-more">
+              {incoming && total > 0 && (incoming.count > 1
+                ? `${incoming.count} documents are still being read. You can already ask about the rest.`
+                : <>“<FileName>{incoming.name}</FileName>” is still being read. You can already ask about the rest.</>)}
+            </p>
           </div>
         )}
       </section>
       {empty || !docsLoaded ? <section className="start" />
-        : <Questions {...{ topics, topicsLoaded, doc, onAllDocs, onSend, busy }} onPoint={file => file && setPointed(file)} />}
+        : <Questions {...{ topics, topicsLoaded, doc, onAllDocs, onSend, busy }} onPoint={point} />}
       <figure className="show">
-        {ready.length ? <DocumentStack files={ready} front={front} /> : <BlankStack />}
-        {ready.length > 0 && (
+        {shown ? <DocumentStack files={ready} front={front} incoming={arriving} behind={behind} /> : <BlankStack />}
+        {shown && (
           <figcaption>
-            <b><FileName>{ready[front].filename}</FileName></b>
-            <span>{plural(ready[front].chunk_count ?? 0, 'passage')}</span>
+            <b><FileName>{shown.name}</FileName></b>
+            <span className="tabular">{shown.text}</span>
           </figcaption>
         )}
       </figure>
