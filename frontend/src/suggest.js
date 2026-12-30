@@ -10,11 +10,12 @@
  * The home page's questions as [{ prompt, file }]. `file` is the document the
  * backend's search matched, or null when it didn't say. All of them, taking one
  * document after the other so the first few aren't all about the same one; or
- * only the ones about `filename`.
+ * only the ones `filename` answers, even if another document is named first.
  */
 export function starterQuestions(topics = [], filename = null) {
   const seen = new Set()
   const groups = new Map()
+  const own = []      // the ones `filename` answers
   for (const t of topics) {
     (t.prompts || []).forEach((prompt, i) => {
       if (seen.has(prompt)) return
@@ -22,9 +23,10 @@ export function starterQuestions(topics = [], filename = null) {
       const file = t.files?.[i] || null
       const key = file || `topic ${t.label}`
       groups.set(key, [...(groups.get(key) || []), { prompt, file }])
+      if (filename && (file === filename || t.also?.[i]?.includes(filename))) own.push({ prompt, file: filename })
     })
   }
-  if (filename) return groups.get(filename) || []
+  if (filename) return own
   const lists = [...groups.values()]
   const longest = Math.max(0, ...lists.map(l => l.length))
   return Array.from({ length: longest }, (_, i) => lists.flatMap(l => l[i] || [])).flat()

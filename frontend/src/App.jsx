@@ -43,7 +43,7 @@ export default function App() {
   // empty before it knows.
   const [docsLoaded,   setDocsLoaded]  = useState(false)
   const [dynTopics,    setDynTopics]   = useState([])
-  // False until /suggestions first answers, so Home can say "finding
+  // False while /suggestions is being asked, so Home can say "finding
   // questions" instead of implying the documents have none.
   const [topicsLoaded, setTopicsLoaded]= useState(false)
   const [backendReady, setBackendReady]= useState(false)
@@ -75,6 +75,7 @@ export default function App() {
   const refreshSuggestions = useCallback((retries = SUGGEST_RETRIES) => {
     clearTimeout(suggestRetry.current.timer)
     suggestRetry.current.left = retries
+    setTopicsLoaded(false)      // a document just added isn't one "without questions" yet
     apiGetSuggestions()
       // Always sync from the response, even when generated is false (e.g.
       // the store is now empty after a delete) — gating this on `generated`
@@ -303,6 +304,7 @@ export default function App() {
 
   // "Add documents" on Home: the library's file picker.
   const uploadRef = useRef(null)
+  const [sending, setSending] = useState([])      // names of the files being uploaded
   const addDocs = useCallback(() => uploadRef.current?.(), [])
 
   const busy = isLoading || messages.some(m => m.streaming) || !backendReady
@@ -331,6 +333,7 @@ export default function App() {
           onDocsChanged={docsChanged}
           toast={toast}
           uploadRef={uploadRef}
+          onSending={setSending}
           onPickDoc={pickDoc}
           pickedId={hasMessages ? null : homeDoc?.file_id}
           cited={cited}
@@ -364,7 +367,7 @@ export default function App() {
             inlineSource={narrow ? source : null}
             onSelect={citeAnswer}
             onCite={citeAnswer}
-            home={{ topicsLoaded, docsLoaded, doc: homeDoc, onAllDocs: () => setHomeDocId(null), onAddDocs: addDocs }}
+            home={{ topicsLoaded, docsLoaded, sending, doc: homeDoc, onAllDocs: () => setHomeDocId(null), onAddDocs: addDocs }}
           />
 
           {hasMessages && (

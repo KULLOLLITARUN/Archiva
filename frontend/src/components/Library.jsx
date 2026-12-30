@@ -72,7 +72,7 @@ function DocRow({ f, picked, cites, confirming, removing, onPick, onAskRemove, o
 
 /** `cited` is { file name: [passage numbers] } for the answer on screen. `loaded`
  *  is false until the server has answered: an empty list means nothing before that. */
-export default function Library({ docsInfo, loaded = true, onDocsChanged, toast, uploadRef, onPick, pickedId = null, cited = {} }) {
+export default function Library({ docsInfo, loaded = true, onDocsChanged, toast, uploadRef, onSending, onPick, pickedId = null, cited = {} }) {
   const { files = [] } = docsInfo
   const [uploads, setUploads] = useState([])          // files being sent: { key, name }
   const [confirming, setConfirming] = useState(null)  // file_id awaiting "Remove?"
@@ -89,6 +89,9 @@ export default function Library({ docsInfo, loaded = true, onDocsChanged, toast,
     uploadRef.current = () => inputRef.current?.click()
     return () => { uploadRef.current = null }
   }, [uploadRef])
+
+  // Home shows the file being sent as a page landing on the stack.
+  useEffect(() => { onSending?.(uploads.map(u => u.name)) }, [uploads, onSending])
 
   // Rows rise in as they first appear (initial load, a finished upload);
   // rows already on screen don't replay when /docs-loaded is polled.

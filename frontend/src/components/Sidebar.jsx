@@ -16,7 +16,7 @@ import { BRAND } from '../brand.js'
 const ICON = { size: 19, strokeWidth: 1.8, className: 'ico', 'aria-hidden': true }
 
 export default function Sidebar({
-  docsInfo, docsLoaded, open, inert, onClose, onNewChat, onDocsChanged, toast, uploadRef, onPickDoc, pickedId, cited,
+  docsInfo, docsLoaded, open, inert, onClose, onNewChat, onDocsChanged, toast, uploadRef, onSending, onPickDoc, pickedId, cited,
   onHistory, onPlaybook, onStats, theme, onTheme,
 }) {
   const { files = [], total_files: ready = 0 } = docsInfo
@@ -47,7 +47,7 @@ export default function Sidebar({
         Documents{' '}
         <span className="tabular">{files.length > ready ? `${ready} of ${files.length} ready` : ready || ''}</span>
       </h2>
-      <Library docsInfo={docsInfo} loaded={docsLoaded} onDocsChanged={onDocsChanged} toast={toast} uploadRef={uploadRef}
+      <Library docsInfo={docsInfo} loaded={docsLoaded} onDocsChanged={onDocsChanged} toast={toast} uploadRef={uploadRef} onSending={onSending}
         onPick={onPickDoc} pickedId={pickedId} cited={cited} />
 
       <nav aria-label="Tools">

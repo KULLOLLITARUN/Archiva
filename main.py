@@ -28,7 +28,7 @@ from slowapi.util import get_remote_address
 # ── Project imports ───────────────────────────────────────────────────────────
 from config import (
     GROQ_FAST, GROQ_STRONG, GROQ_QWEN, UPLOADED_DOCS_DIR, REINGESTION_QUEUE_PATH,
-    MAX_UPLOAD_BYTES, SUGGESTION_MIN_SCORE, SUGGESTION_CE_TOP_N, CHAT_REQUEST_TIMEOUT_S,
+    MAX_UPLOAD_BYTES, SUGGESTION_MIN_SCORE, SUGGESTION_CE_TOP_N, SUGGESTION_SAME_ANSWER_MARGIN, CHAT_REQUEST_TIMEOUT_S,
     STORE_SYNC_ENABLED, STORE_SYNC_INTERVAL_S, RATE_LIMIT_STORAGE_URI, WARM_UP_ON_START,
     ALLOWED_ORIGINS,
 )
@@ -1009,6 +1009,8 @@ async def get_suggestions(request: Request) -> dict:
         "- Each card has: label (2-4 words), icon (single emoji), color (hex), "
         "  and prompts (array of exactly 4 specific questions about this topic).\n"
         "- Questions must be answerable from the documents — be precise, not vague.\n"
+        "- The name in brackets before an excerpt is its document. Include questions "
+        "  about every document, as far as the number of questions allows.\n"
         "- Return ONLY valid JSON (no markdown, no explanation):\n\n"
         '[\n'
         '  {\n'
@@ -1084,30 +1086,42 @@ async def get_suggestions(request: Request) -> dict:
         from retrieval.search import hybrid_retrieve
         from retrieval.reranker import rerank as _rerank
 
-        def _best_match(question: str) -> tuple[bool, str | None]:
-            """(answerable, file name of the best passage - None when not known)."""
+        def _best_match(question: str) -> tuple[bool, str | None, list]:
+            """(answerable, file name of the best passage - None when not known,
+            other files that answer it about as well)."""
             try:
                 candidates = hybrid_retrieve(question, store, top_k=SUGGESTION_CE_TOP_N)
-                if not candidates:
-                    return False, None
-                ranked = _rerank(candidates, query=question, final_k=SUGGESTION_CE_TOP_N)
-                if not ranked:
-                    return False, None
-                best_score = ranked[0].get("reranker_score", ranked[0].get("score", -99.0))
-                return best_score >= SUGGESTION_MIN_SCORE, ranked[0].get("metadata", {}).get("filename")
+                by_file: dict = {}
+                for c in candidates:
+                    by_file.setdefault(c.get("metadata", {}).get("filename"), []).append(c)
+                # One file at a time: rerank() drops passages with the same text,
+                # so of two versions of a document only one was ever named.
+                scores = {}
+                for filename, own in by_file.items():
+                    ranked = _rerank(own, query=question, final_k=1)
+                    if ranked:
+                        scores[filename] = ranked[0].get("reranker_score", ranked[0].get("score", -99.0))
+                if not scores:
+                    return False, None, []
+                best = max(scores, key=scores.get)
+                enough = max(SUGGESTION_MIN_SCORE, scores[best] - SUGGESTION_SAME_ANSWER_MARGIN)
+                also = [f for f, score in scores.items() if f and f != best and score >= enough]
+                return scores[best] >= SUGGESTION_MIN_SCORE, best, also
             except Exception:
-                return True, None   # fail open — keep the prompt if check errors
+                return True, None, []   # fail open — keep the prompt if check errors
 
         def _validate_topics() -> list:
             validated = []
             for topic in clean:
                 matches = [(p, *_best_match(p)) for p in topic["prompts"]]
-                kept = [(p, filename) for p, answerable, filename in matches if answerable]
+                kept = [(p, filename, also) for p, answerable, filename, also in matches if answerable]
                 if kept:
-                    # "files" runs parallel to "prompts": the UI shows which
-                    # document each question is about.
-                    validated.append({**topic, "prompts": [p for p, _ in kept],
-                                      "files": [filename for _, filename in kept]})
+                    # "files" and "also" run parallel to "prompts": the UI shows
+                    # which document each question is about, and offers it under
+                    # the others that answer it too.
+                    validated.append({**topic, "prompts": [p for p, _, _ in kept],
+                                      "files": [filename for _, filename, _ in kept],
+                                      "also": [also for _, _, also in kept]})
             return validated
 
         validated = await event_loop.run_in_executor(None, _validate_topics)

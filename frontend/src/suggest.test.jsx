@@ -29,6 +29,13 @@ describe('starterQuestions', () => {
     expect(starterQuestions(topics, 'c.txt')).toEqual([])
   })
 
+  it('offers a question under every document that answers it, once overall', () => {
+    const twins = [{ label: 'A', prompts: ['a1', 'a2'], files: ['a.txt', 'a.txt'], also: [['copy.txt'], []] }]
+    expect(starterQuestions(twins, 'copy.txt')).toEqual([{ prompt: 'a1', file: 'copy.txt' }])
+    expect(starterQuestions(twins, 'a.txt')).toHaveLength(2)
+    expect(starterQuestions(twins)).toHaveLength(2)
+  })
+
   it('mixes the topics when the backend names no files', () => {
     expect(starterQuestions(TOPICS).slice(0, 3).map(q => q.prompt)).toEqual(TOPICS.map(t => t.prompts[0]))
     expect(starterQuestions()).toEqual([])

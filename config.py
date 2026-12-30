@@ -221,6 +221,9 @@ SEMANTIC_CACHE_MAX_SIZE  = int(os.getenv("SEMANTIC_CACHE_MAX_SIZE", 200))
 # so the UI never surfaces a question the store can't actually answer.
 SUGGESTION_MIN_SCORE = float(os.getenv("SUGGESTION_MIN_SCORE", -5.0))
 SUGGESTION_CE_TOP_N   = int(os.getenv("SUGGESTION_CE_TOP_N", 5))
+# A suggested question is offered under every document whose best passage scores
+# this close to the winner's: two versions of a file answer it equally well.
+SUGGESTION_SAME_ANSWER_MARGIN = 2.0
 
 # ── Router ────────────────────────────────────────────────────────────────────
 

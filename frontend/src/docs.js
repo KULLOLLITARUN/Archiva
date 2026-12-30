@@ -47,6 +47,26 @@ export function isBeingReadAgain(f) {
 }
 
 /**
+ * The document on its way into the library, for the page stack on Home, or
+ * null: { name, state: 'reading' | 'sending' | 'queued', page, text, count }.
+ * The one whose pages are being read goes first, then one being uploaded, as
+ * those are where something happens. `sending` holds the names being uploaded;
+ * nobody knows how far those are, so there is no page number for them.
+ */
+export function incomingDoc(files = [], sending = []) {
+  const scans = files.filter(f => f.status === 'processing')
+  const count = scans.length + sending.length
+  const reading = scans.find(f => f.progress?.[1])
+  if (reading) {
+    const [done, total] = reading.progress
+    return { name: reading.filename, state: 'reading', page: Math.min(done + 1, total), text: docStatus(reading).text, count }
+  }
+  if (sending.length) return { name: sending[0], state: 'sending', page: 0, text: 'Uploading…', count }
+  if (scans.length) return { name: scans[0].filename, state: 'queued', page: 0, text: docStatus(scans[0]).text, count }
+  return null
+}
+
+/**
  * Status line and progress (0..1, or null when unknown) for a library row.
  * progress is [pages_done, pages_total] while a file is read, null while queued.
  */

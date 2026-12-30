@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 import main
 from ingestion.chunker import chunk_document
+from retrieval.reranker import deduplicate
 from retrieval.store import PREVIEW_CHARS, MultiDocStore, opening_text
 
 LEAVE = "Leave policy\n\nFull-time staff get 24 days of paid leave a year."
@@ -87,3 +88,26 @@ def test_suggestions_name_the_document_that_answers_each_question(store, monkeyp
     # document is only named when the search really found one.
     assert topic["prompts"] == ["How many days?", "Who is the vendor?", "Broken?"]
     assert topic["files"] == ["leave.txt", None, None]
+
+
+def test_suggestions_name_every_version_of_a_document_that_answers(store, monkeypatch):
+    # Two versions of one file: the reranker drops the second identical passage,
+    # so every question went to the first and the other seemed to have none.
+    add(store, "leave.txt", LEAVE, "f1")
+
+    def passage(filename, text, score):
+        return {"text": text, "ce": score, "metadata": {"filename": filename}}
+
+    def rerank(results, query="", final_k=5):
+        return [{**c, "reranker_score": c["ce"]} for c in deduplicate(results)][:final_k]
+
+    found = [passage("leave.txt", "24 days", 6.0), passage("leave v2.txt", "24 days", 6.0),
+             passage("vendors.txt", "Acme", 1.0)]
+    monkeypatch.setattr(main, "call_groq", lambda *a: '[{"label": "Leave", "prompts": ["How many days?"]}]')
+    monkeypatch.setattr("retrieval.search.hybrid_retrieve", lambda q, s, top_k=5: found)
+    monkeypatch.setattr("retrieval.reranker.rerank", rerank)
+
+    topic = TestClient(main.app).get("/suggestions").json()["topics"][0]
+
+    assert topic["files"] == ["leave.txt"]
+    assert topic["also"] == [["leave v2.txt"]]

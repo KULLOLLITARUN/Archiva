@@ -207,6 +207,31 @@ button.doc-n:focus-visible::before { outline: 3px solid var(--focus); outline-of
 .show figcaption b { display: block; font-weight: 650; overflow-wrap: anywhere; }
 .show figcaption span { color: var(--soft); }
 
+/* A document on its way in: docs/design/reading-animation.html. Its lines are
+   pale until the light has passed over them. PageStack.jsx sets --w and --at. */
+.ask-more { min-height: 24px; margin-top: 12px; font-size: 16px; color: var(--stagesoft); overflow-wrap: anywhere; }
+.lines { display: grid; gap: 11px; }
+.lines i { position: relative; height: 7px; width: var(--w); border-radius: 1px; background: color-mix(in srgb, var(--tint) 11%, var(--paper)); }
+.lines i.gap { margin-top: 10px; }
+.lines i::after { content: ""; position: absolute; inset: 0; border-radius: 1px; background: color-mix(in srgb, var(--tint) 62%, var(--paper)); transform: scaleX(0); transform-origin: 0 50%; }
+.show .light { position: absolute; inset: 0; opacity: 0; transition: none; border-bottom: 2.5px solid var(--accent);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--accent) 20%, transparent)) 0 100% / 100% 64px no-repeat; }
+.incoming { animation: arrive .9s var(--turn) backwards; }
+.incoming.is-sending, .incoming.is-queued { animation: arrive .9s var(--turn) backwards, lift 2.8s ease-in-out .9s infinite; }
+.is-reading.front .light { animation: read 3s linear infinite; }
+.is-reading.front .lines i::after { animation: ink 3s linear calc(var(--at) * 3s) infinite; }
+.is-failed .lines i { background: color-mix(in srgb, var(--papersoft) 22%, var(--paper)); }
+.is-failed .face { rotate: -3deg; }
+.show .sheet.turned { opacity: 0; transform-origin: 0 50%; animation: turn-away .75s var(--turn); }
+.turned .lines i::after { transform: none; }
+.show .turned .face > * { opacity: 0; animation: blank .75s step-end; }   /* past its edge you see the back */
+@keyframes arrive { from { transform: translate3d(70px, -250px, 190px) rotateZ(9deg); opacity: 0; } }
+@keyframes lift { 50% { translate: 0 -5px 16px; } }
+@keyframes read { 0% { transform: translateY(-100%); opacity: 1; } 88% { transform: none; opacity: 1; } 94%, 100% { transform: none; opacity: 0; } }
+@keyframes ink { 0% { transform: scaleX(0); } 7%, 100% { transform: none; } }
+@keyframes blank { 0% { opacity: 1; } 16%, 100% { opacity: 0; } }
+@keyframes turn-away { from { transform: translateZ(1px); opacity: 1; } 60% { opacity: 1; } to { transform: translateZ(30px) rotateY(-105deg); opacity: 0; } }
+
 /* ── Bar over the conversation ─────────────────────────────────────────── */
 .bar { flex: none; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 20px 4px 56px; border-bottom: 1px solid var(--line); }
 .bar-sum { min-width: 0; font-size: 15px; color: var(--soft); }
@@ -412,6 +437,7 @@ mark { position: relative; z-index: -1; color: inherit; background: var(--mark);
   .show .stack { height: 332px; }
   .show .face { padding: 20px 20px 0; font-size: 12px; }
   .show .title { font-size: 15px; }
+  .lines { gap: 9px; }
   .qs button { padding-top: 10px; padding-bottom: 10px; }
   .bar:not(.bar--home) { min-height: 48px; }
   .turn { padding-top: 26px; }
@@ -438,6 +464,8 @@ mark { position: relative; z-index: -1; color: inherit; background: var(--mark);
   .show .sheet { transform: translateZ(calc(var(--k) * -46px)); }
   .show .face { padding: 18px 18px 0; font-size: 11.5px; }
   .show .title { font-size: 14px; }
+  .lines { gap: 8px; }
+  .lines i { height: 5px; }
   .qs-from { width: 150px; }
   .turns, .dock { padding-left: 32px; padding-right: 32px; }
   .after { padding-left: 32px; padding-right: 32px; }
@@ -480,6 +508,7 @@ mark { position: relative; z-index: -1; color: inherit; background: var(--mark);
   .show .stack { order: 2; flex: none; width: 168px; height: 250px; margin: 0 62px -26px auto; }
   .show .face { padding: 14px 14px 0; font-size: 9.5px; }
   .show .title { font-size: 12px; }
+  .ask-more { min-height: 0; }
   .show .fname { margin-bottom: 9px; font-size: 11px; }
   .show figcaption { flex: 1; min-width: 0; margin: 0 0 32px; text-align: left; font-size: 16px; }
   .show figcaption span { color: var(--stagesoft); }
