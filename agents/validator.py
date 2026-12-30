@@ -14,8 +14,10 @@ import re
 from typing import Dict, List
 
 from agents.reflection import (
-    CITATION_RE, NOT_FOUND_RE, _filter_stopwords, answered_part, strip_structural_numbers, without_restated,
+    CITATION_RE, NOT_FOUND_RE, _filter_stopwords, answered_part, is_bare_number, strip_structural_numbers,
+    without_restated,
 )
+from agents.table_lookup import confirmed_by_row
 
 # Matches standalone numbers, percentages, dates, and version numbers
 # e.g. "42", "3.14", "99%", "2024-04-10", "v1.2.3", "10ms"
@@ -74,7 +76,10 @@ def validate(answer: str, chunks: List[dict], question: str = "") -> Dict:
 
     # Check 3: insufficient overlap with source material
     # Fix #14: raised threshold from 3 to 8 meaningful words
-    if overlap < min_overlap:
+    # A bare "$102" has no words to share; reflection accepts it by its table row.
+    if overlap < min_overlap and not (is_bare_number(claims) and confirmed_by_row(
+        question, claims, [c.get("_context_text") or c.get("text", "") for c in chunks],
+    )):
         flagged = True
         reason  = reason + "|low_overlap" if reason != "ok" else "low_overlap"
 

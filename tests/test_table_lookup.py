@@ -3,7 +3,8 @@
 import pytest
 
 from agents.reflection import reflect
-from agents.table_lookup import numbers_from_another_row, numbers_from_another_year
+from agents.table_lookup import confirmed_by_row, numbers_from_another_row, numbers_from_another_year
+from agents.validator import validate
 
 # Rows copied from the public IRS Publication 463, Appendix A.
 _TITLE = "Appendix A-{}. Inclusion Amounts for Passenger Automobiles First Leased in {}"
@@ -174,3 +175,43 @@ def test_rows_that_are_not_ranges_are_left_alone():
 def test_a_footnote_mark_glued_to_a_figure_is_not_part_of_it():
     table = "Amounts\n80,000 85,000 78 172\n85,000 90,000 90 198\n90,000 100,0002 102 225"
     assert numbers_from_another_row("What applies to a $500,000 car?", "It is $198.", [table]) == set()
+
+
+# ── Bare numbers ──────────────────────────────────────────────────────────────
+
+_CITE = " [Source: Travel, Gift, and Car Expenses.pdf, page 57]"
+
+
+@pytest.mark.parametrize("answer", ["$179." + _CITE, "**$179**" + _CITE, "$179"])
+def test_a_bare_number_from_the_right_row_is_accepted(answer):
+    # "$102" and "$434" were right and thrown away in the live test of 30 December 2026.
+    decision = _reason(answer, pages=_full())
+    assert decision["reason"] == "passed_all_checks" and decision["confidence"] == 1.0
+    assert not validate(answer, [{"text": p} for p in _full()], QUESTION)["flagged"]
+
+
+@pytest.mark.parametrize("value", [68, 82, 195, 73000, 999])    # other row, other year, other row, the question's, made up
+def test_any_other_bare_number_is_still_rejected(value):
+    answer = f"${value}." + _CITE
+    assert _reason(answer, pages=_full())["valid"] is False
+    assert validate(answer, [{"text": p} for p in _full()], QUESTION)["flagged"]
+
+
+def test_a_bare_number_needs_the_right_years_table():
+    assert _reason("$82." + _CITE, pages=PAGES[1:])["valid"] is False
+    no_year = "What is the third year amount for a car worth $73,000?"
+    assert not confirmed_by_row(no_year, "$179", _full())                        # which year's table?
+    two_years = "Third year amount for a $73,000 car leased in 2020 or 2022?"
+    assert not confirmed_by_row(two_years, "$179", _full())
+
+
+def test_a_bare_number_from_a_table_without_ranges_is_not_confirmed():
+    table = "Limits by year\n2020 | 18,100 | 16,100\n2021 | 18,200 | 16,400"
+    assert _reason("$16,100." + _CITE, "What is the second year limit for 2020?", [table])["valid"] is False
+
+
+def test_a_bare_number_from_a_table_without_a_year():
+    table = "Discounts\n0 | 100 | 1.5%\n100 | 200 | 2.5%\n200 | 300 | 4%"
+    question = "What discount does an order of 150 get?"
+    assert _reason("2.5%", question, [table])["valid"] is True
+    assert _reason("4%", question, [table])["valid"] is False

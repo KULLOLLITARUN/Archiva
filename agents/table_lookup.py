@@ -124,13 +124,15 @@ def _range(line: str) -> Optional[Tuple[float, float, str]]:
     return (low, high, match.group(3)) if low < high else None
 
 
-def _split_rows(text: str, amounts: List[float]) -> Tuple[List[str], List[str]]:
+def _split_rows(text: str, amounts: List[float]) -> Tuple[List[str], List[str], List[str]]:
     """
-    Lines of *text* as (may be read for these amounts, rows for other amounts).
+    Lines of *text* as (may be read for these amounts, rows for other amounts),
+    then just the values, without the range, of the rows for these amounts.
     Only tables with a row for one of the amounts are split.
     """
     usable: List[str] = []
     other_rows: List[str] = []
+    values_asked_for: List[str] = []
     run: List[Tuple[str, float, float, str]] = []
 
     def close() -> None:
@@ -143,6 +145,8 @@ def _split_rows(text: str, amounts: List[float]) -> Tuple[List[str], List[str]]:
         split = len(run) >= _MIN_RANGE_ROWS and any(hits)
         for row, hit in zip(run, hits):
             (other_rows if split and not hit else usable).append(row[0])
+            if split and hit:
+                values_asked_for.append(row[3])
         run.clear()
 
     for line in text.splitlines():
@@ -156,7 +160,7 @@ def _split_rows(text: str, amounts: List[float]) -> Tuple[List[str], List[str]]:
         else:
             run.append((line, *found))
     close()
-    return usable, other_rows
+    return usable, other_rows, values_asked_for
 
 
 def numbers_from_another_row(question: str, claims: str, texts: List[str]) -> Set[str]:
@@ -167,7 +171,36 @@ def numbers_from_another_row(question: str, claims: str, texts: List[str]) -> Se
     usable: List[str] = []
     other_rows: List[str] = []
     for text in _tables_for_question(question, texts)[0]:
-        ok, other = _split_rows(text, amounts)
+        ok, other, _ = _split_rows(text, amounts)
         usable += ok
         other_rows += other
     return (_stated(claims) & _numbers("\n".join(other_rows))) - _numbers("\n".join(usable)) - _numbers(question)
+
+
+def confirmed_by_row(question: str, claims: str, texts: List[str]) -> bool:
+    """
+    True if every number in *claims* is a value in the row, and for a question
+    about one year the table, that the question asks about.
+
+    Stricter than the checks above, which stay silent when unsure: this has to
+    find the row. It lets a bare "$102" through, which has no words to compare
+    with the source. Whether the column is right is not known.
+    """
+    stated = _stated(claims) - _numbers(question)
+    amounts = [float(n) for n in _stated(question)]
+    asked = set(_YEAR_RE.findall(question))
+    if not stated or not amounts or len(asked) > 1:
+        return False
+
+    values: List[str] = []
+    title_years: Dict[str, Set[str]] = {}
+    for text in dict.fromkeys(texts):
+        tables, rest = _split_tables(text)
+        for title, year, _ in tables:
+            title_years.setdefault(title, set()).add(year)
+        # A table without a year can't be confirmed as the year asked about.
+        for body in [body for _, year, body in tables if not asked or year in asked] + ([] if asked else [rest]):
+            values += _split_rows(body, amounts)[2]
+    if not asked and any(len(years) > 1 for years in title_years.values()):
+        return False        # one table per year, and the question doesn't say which
+    return stated <= _numbers("\n".join(values))

@@ -26,7 +26,7 @@ import re
 from typing import Dict, List, Optional, Set
 
 from config import GROQ_STRONG, MIN_OVERLAP_RATIO, STOPWORDS
-from agents.table_lookup import numbers_from_another_row, numbers_from_another_year
+from agents.table_lookup import confirmed_by_row, numbers_from_another_row, numbers_from_another_year
 
 # ── Named constants ────────────────────────────────────────────────────────────
 
@@ -210,6 +210,11 @@ def _filter_stopwords(text: str) -> Set[str]:
         for word in re.findall(r"[a-z]+", text.lower())
         if word not in STOPWORDS
     }
+
+
+def is_bare_number(claims: str) -> bool:
+    """True if *claims* states a number and nothing the overlap checks can compare."""
+    return bool(_extract_numbers(claims)) and not _filter_stopwords(claims)
 
 
 def _all_chunk_text(chunks: List[dict]) -> str:
@@ -537,13 +542,19 @@ def reflect(
     if partial and not _answers_something(query, answer_stripped, answered, chunks):
         return _decision("refuse", "explicit_not_found", 0.0, attempt)
 
+    # A bare "$102" has no words for checks 2 and 4 to compare, so right ones
+    # were thrown away. It counts only if its row in the table is found.
+    claims = CITATION_RE.sub(" ", answered)
+    texts  = [c.get("_context_text") or c.get("text", "") for c in chunks]
+    confirmed = is_bare_number(claims) and confirmed_by_row(question or query, claims, texts)
+
     # ── Check 2: Answer too short ─────────────────────────────────────────────
     # A terse answer is fine when it carries a fact from the documents
     # ("Daniel Okafor is the account manager." is 6 words). Only short
     # answers that add nothing beyond the question ("Yes.", an echo of the
     # question) are retried. A partial answer already showed it adds something.
     word_count = len(answer_stripped.split())
-    if not partial and word_count < _MIN_ANSWER_WORDS and not _adds_grounded_fact(query, answer_stripped, chunks):
+    if not partial and not confirmed and word_count < _MIN_ANSWER_WORDS and not _adds_grounded_fact(query, answer_stripped, chunks):
         if attempt < 2:
             return _decision("retry_search", "answer_too_short", 0.0, attempt)
         return _decision("refuse", "answer_too_short_max_attempts", 0.0, attempt)
@@ -553,8 +564,7 @@ def reflect(
         return _decision("refuse", "no_chunks_retrieved", 0.0, attempt)
 
     # ── Pre-compute overlap ────────────────────────────────────────────────────
-    claims        = CITATION_RE.sub(" ", answered)
-    overlap_ratio = _compute_overlap(claims, chunks)
+    overlap_ratio = 1.0 if confirmed else _compute_overlap(claims, chunks)
     chunk_text    = _all_chunk_text(chunks)
 
     # ── Check 4: Low word overlap ──────────────────────────────────────────────
@@ -572,7 +582,6 @@ def reflect(
     # ── Check 5b: Number from another year's table, or another row ───────────
     # Never refused outright: a value that stays doubtful is shown as not
     # verified, rather than hiding an answer this check may have misjudged.
-    texts = [c.get("_context_text") or c.get("text", "") for c in chunks]
     if numbers_from_another_year(question or query, claims, texts):
         return _decision("retry_model", "wrong_year_table", 0.0, attempt)
     if numbers_from_another_row(question or query, claims, texts):
