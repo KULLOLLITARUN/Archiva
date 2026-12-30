@@ -65,6 +65,28 @@ def test_opening_text_of_a_document_without_passages_is_empty():
     assert opening_text("f1", []) == ""
 
 
+def test_docs_loaded_returns_the_page_a_detailed_reading_has_reached(store, monkeypatch):
+    chunks = chunk_document([{"page": n, "text": f"Chapter {n}\n\nWhat page {n} is about."} for n in (1, 2, 3)],
+                            "f1", "book.pdf", "pdf")
+    store.add_file("f1", "book.pdf", "hash-f1", chunks)
+    job = {"state": "reading", "progress": [2, 3]}
+    monkeypatch.setattr(main.docling_jobs, "public_state", lambda record: job)
+    client = TestClient(main.app)
+
+    def shown():
+        return client.get("/docs-loaded").json()["files"][0]["reading_page"]
+
+    assert shown()["page"] == 2
+    assert "What page 2 is about." in shown()["text"] and "page 1" not in shown()["text"]
+
+    job["progress"] = [9, 9]        # a page without text: a picture, or past the stored ones
+    assert shown() == {"page": 9, "text": ""}
+    job["progress"] = None          # started, no page finished yet
+    assert shown() is None
+    job.update(state="done")
+    assert shown() is None
+
+
 # ── Which document a suggested question is about ──────────────────────────────
 
 TOPICS = '[{"label": "Leave", "prompts": ["How many days?", "Who is the vendor?", "Unrelated?", "Broken?"]}]'

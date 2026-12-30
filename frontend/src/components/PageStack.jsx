@@ -15,11 +15,12 @@ const MAX_SHEETS = 5   // deeper ones would be hidden anyway
 
 const at = k => ({ '--k': k, zIndex: MAX_SHEETS + 1 - k })
 
-function Page({ file, light = false }) {
-  const { title, paragraphs } = pageOf(file.preview)
+/** `number` is given for a page inside the document, null for its opening. */
+function Page({ name, text, number = null, light = false }) {
+  const { title, paragraphs } = pageOf(text)
   return (
     <div className="face">
-      <span className="fname"><FileName>{file.filename}</FileName></span>
+      <span className="fname"><FileName>{name}</FileName>{number && `, page ${number}`}</span>
       {title && <b className="title">{title}</b>}
       {paragraphs.map((p, i) => <p key={i}>{p}</p>)}
       {light && <div className="light" />}
@@ -45,29 +46,35 @@ function Lines() {
   )
 }
 
-/** The page that was being read before `page`, once the server is past it; else 0. */
-function useTurned(page) {
-  const seen = useRef({ page, turned: 0 })
-  if (seen.current.page !== page) seen.current = { page, turned: page > seen.current.page ? seen.current.page : 0 }
+/** The page that was being read before `page`, as { page, text }, once the server is past it; else null. */
+function useTurned(page, text) {
+  const seen = useRef({ page, text, turned: null })
+  const { current } = seen
+  if (current.page !== page) {
+    seen.current = { page, text, turned: page > current.page && current.page > 0 ? { page: current.page, text: current.text } : null }
+  }
   return seen.current.turned
 }
 
-function TurnedSheet({ name }) {
-  return (
-    <div className="sheet turned" style={{ ...at(0), zIndex: MAX_SHEETS + 2 }}>
-      <div className="face"><span className="fname"><FileName>{name}</FileName></span><Lines /></div>
-    </div>
-  )
+function TurnedSheet({ children }) {
+  return <div className="sheet turned" style={{ ...at(0), zIndex: MAX_SHEETS + 2 }}>{children}</div>
 }
 
-/** A document in the library. A PDF read a second time, in detail, moves like one being read. */
+/**
+ * A document in the library: its opening lines. A PDF being read a second time,
+ * in detail, shows the page the server has reached, and turns it when that changes.
+ */
 function DocSheet({ file, k }) {
   const reading = k === 0 && file.reread?.state === 'reading'
-  const turned = useTurned(reading && file.reread.progress ? file.reread.progress[0] + 1 : 0)
+  const now = reading ? file.reading_page : null
+  const turned = useTurned(now?.page || 0, now?.text)
+  const name = file.filename
   return (
     <>
-      <div className={`sheet${reading ? ' is-reading front' : ''}`} style={at(k)}><Page file={file} light={reading} /></div>
-      {reading && turned > 0 && <TurnedSheet key={turned} name={file.filename} />}
+      <div className={`sheet${reading ? ' is-reading front' : ''}`} style={at(k)}>
+        <Page name={name} text={now ? now.text : file.preview} number={now?.page} light={reading} />
+      </div>
+      {reading && turned && <TurnedSheet key={turned.page}><Page name={name} text={turned.text} number={turned.page} /></TurnedSheet>}
     </>
   )
 }
@@ -85,7 +92,7 @@ function IncomingSheets({ doc, k }) {
       <div className={`sheet incoming is-${doc.state}${k ? '' : ' front'}`} style={at(k)}>
         <div className="face" key={doc.page}>{name}<Lines /><div className="light" /></div>
       </div>
-      {turned > 0 && k === 0 && <TurnedSheet key={turned} name={doc.name} />}
+      {turned && k === 0 && <TurnedSheet key={turned.page}><div className="face">{name}<Lines /></div></TurnedSheet>}
     </>
   )
 }

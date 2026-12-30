@@ -46,7 +46,7 @@ from models.schemas import (
     DeleteResponse, DocsLoadedResponse, HealthResponse, PageMarksRequest,
     StatsResponse, UploadResponse,
 )
-from retrieval.store import MultiDocStore
+from retrieval.store import MultiDocStore, opening_text
 from retrieval.warmup import warm_up_models
 from ingestion.parser import parse_file, SUPPORTED_EXTENSIONS, compute_hash
 from ingestion.chunker import chunk_document
@@ -829,6 +829,18 @@ def find_pdf_page_marks(request: Request, file_id: str, number: int, passage: Pa
     return _from_uploaded_pdf(file_id, find_marks, number, [(p.text, p.mark) for p in passage.parts])
 
 
+def _page_being_read(file_id: str, reread: Optional[dict]) -> Optional[dict]:
+    """
+    The page the second reading has reached and its text as first read, so the
+    UI can show that page instead of the first one all along. Else None.
+    """
+    if not reread or reread["state"] != "reading" or not reread["progress"]:
+        return None
+    page = max(1, reread["progress"][0])
+    chunks = [c for c in store.get_file_chunks(file_id) if c["metadata"].get("page") == page]
+    return {"page": page, "text": opening_text(file_id, chunks)}
+
+
 @app.get("/docs-loaded", response_model=DocsLoadedResponse)
 async def docs_loaded() -> DocsLoadedResponse:
     """Return all documents currently loaded in the store."""
@@ -855,7 +867,8 @@ async def docs_loaded() -> DocsLoadedResponse:
                 "status":      "ready",
                 "ocr":         f.get("ocr", False),   # read from a scan
                 "preview":     f.get("preview", ""),  # its first lines
-                "reread":      docling_jobs.public_state(f),   # second reading by Docling, or null
+                "reread":      (reread := docling_jobs.public_state(f)),   # second reading by Docling, or null
+                "reading_page": _page_being_read(f["file_id"], reread),
             }
             for f in store_files if f.get("status") == "active"
         ]
