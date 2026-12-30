@@ -43,7 +43,8 @@ python load_docs.py
 # Start backend in background
 echo ""
 echo "-> Starting FastAPI backend on http://localhost:8000 ..."
-uvicorn main:app --host 0.0.0.0 --port 8000 &
+# No login, so it listens on this computer only, not on the network.
+uvicorn main:app --host 127.0.0.1 --port 8000 &
 BACKEND_PID=$!
 echo "   [OK] Backend PID: $BACKEND_PID"
 

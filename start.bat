@@ -54,9 +54,10 @@ if not exist "frontend\node_modules" (
 
 :: -- Start both at once -----------------------------------------------------
 :: The page shows "Connecting..." until the backend answers, so the frontend
-:: has no reason to wait for it.
+:: has no reason to wait for it. The backend has no login, so it listens on
+:: this PC only (127.0.0.1), not on the network.
 echo - Starting FastAPI backend and React frontend...
-start "Archiva Backend" cmd /k "uvicorn main:app --host 0.0.0.0 --port 8000"
+start "Archiva Backend" cmd /k "uvicorn main:app --host 127.0.0.1 --port 8000"
 start "Archiva Frontend" /d "%~dp0frontend" cmd /k "npm run dev"
 
 :: One curl keeps retrying for up to a minute. (Starting PowerShell for every

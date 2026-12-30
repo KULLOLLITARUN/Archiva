@@ -51,6 +51,16 @@ GROQ_REQUEST_TIMEOUT_S = float(os.getenv("GROQ_REQUEST_TIMEOUT_S", 30.0))
 # calls, exhaust the executor's thread pool) forever.
 CHAT_REQUEST_TIMEOUT_S = float(os.getenv("CHAT_REQUEST_TIMEOUT_S", 60.0))
 
+# ── Which web pages may use the API ───────────────────────────────────────────
+
+# There is no login, so any website open in the user's browser could otherwise
+# read, upload or delete documents. Port 3000 is Archiva's own page; port 8000
+# is the backend's /docs page. Comma-separated, no trailing slash needed.
+ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,http://127.0.0.1:8000",
+).split(",") if o.strip()]
+
 # ── BM25 Retrieval ────────────────────────────────────────────────────────────
 
 # Minimum BM25 score to return a result.

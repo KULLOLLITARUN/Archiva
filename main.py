@@ -2,6 +2,8 @@
 main.py — Archiva FastAPI application (open / no-auth edition).
 
 Auth fully removed. All endpoints are open — no login, register, or tokens.
+So the start scripts listen on this computer only, and requests sent by web
+pages other than Archiva's own are refused (config.ALLOWED_ORIGINS).
 """
 
 import asyncio
@@ -14,7 +16,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import Request
 
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -26,6 +28,7 @@ from config import (
     GROQ_FAST, GROQ_STRONG, GROQ_QWEN, UPLOADED_DOCS_DIR, REINGESTION_QUEUE_PATH,
     MAX_UPLOAD_BYTES, SUGGESTION_MIN_SCORE, SUGGESTION_CE_TOP_N, CHAT_REQUEST_TIMEOUT_S,
     STORE_SYNC_ENABLED, STORE_SYNC_INTERVAL_S, RATE_LIMIT_STORAGE_URI, WARM_UP_ON_START,
+    ALLOWED_ORIGINS,
 )
 from db.postgres import (
     init_db,
@@ -159,11 +162,38 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class RefuseOtherWebsites:
+    """
+    Refuse requests sent by a web page that isn't in ALLOWED_ORIGINS.
+
+    CORS alone only stops another page from reading the reply: its upload would
+    still be carried out. Browsers name the page in the Origin header; tools
+    such as curl send none and are not affected.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            origin = Request(scope).headers.get("origin")
+            if origin is not None and origin not in ALLOWED_ORIGINS:
+                refused = JSONResponse(
+                    {"detail": "This web page may not use Archiva. Add its address to ALLOWED_ORIGINS in .env to allow it."},
+                    status_code=403,
+                )
+                return await refused(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(RefuseOtherWebsites)
 
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
