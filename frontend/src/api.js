@@ -42,9 +42,32 @@ async function serverAnswers() {
 
 // ── Chat SSE stream ────────────────────────────────────────────────────────────
 
-/** onError(message, { unreachable }): `unreachable` when the server isn't answering. */
+// The backend finishes and checks an answer before it sends the first piece, so
+// the pieces follow each other at once. A silence this long means it stopped
+// halfway: the dev proxy then keeps the connection open and nothing more comes.
+const STREAM_SILENCE_MS = 20_000
+
+/** reader.read(), but fails after STREAM_SILENCE_MS without anything arriving. */
+async function readOrGiveUp(reader) {
+  let timer
+  const silence = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The answer stopped arriving')), STREAM_SILENCE_MS)
+  })
+  try {
+    return await Promise.race([reader.read(), silence])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Ends in exactly one onDone(payload) or onError(message, { unreachable, cutOff }):
+ * `unreachable` when the server isn't answering, `cutOff` when the answer had
+ * started to arrive but not all of it did.
+ */
 export async function streamChat({ message, session_id, onToken, onDone, onError }) {
   let explained = false
+  let reader = null
   try {
     const res = await fetch(`${BASE}/chat/stream`, {
       method: 'POST',
@@ -56,12 +79,12 @@ export async function streamChat({ message, session_id, onToken, onDone, onError
       explained = Boolean(err.detail)
       throw new Error(err.detail || `HTTP ${res.status}`)
     }
-    const reader  = res.body.getReader()
+    reader = res.body.getReader()
     const decoder = new TextDecoder()
     let   buffer  = ''
     while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
+      const { value, done } = await readOrGiveUp(reader)
+      if (done) throw new Error('The answer ended early')
       buffer += decoder.decode(value, { stream: true })
       const parts = buffer.split('\n\n')
       buffer = parts.pop() ?? ''
@@ -76,9 +99,10 @@ export async function streamChat({ message, session_id, onToken, onDone, onError
       }
     }
   } catch (err) {
+    reader?.cancel?.().catch(() => {})   // let go of a connection that is still open
     // The status alone can't tell: with the backend off, the dev proxy replies
     // 500 with an empty body, much like a crash inside a running backend.
-    onError(err.message, { unreachable: !explained && !(await serverAnswers()) })
+    onError(err.message, { unreachable: !explained && !(await serverAnswers()), cutOff: reader !== null })
   }
 }
 

@@ -178,9 +178,11 @@ export default function App() {
         setIsLoading(false)
         cancelStreamRef.current = null
       },
-      onError(_reason, { unreachable = false } = {}) {
+      onError(_reason, { unreachable = false, cutOff = false } = {}) {
         const content = unreachable
           ? 'Archiva’s server isn’t answering. Check that it is running, then ask again.'
+          : cutOff
+          ? 'The answer was cut off before all of it arrived. Ask again.'
           : 'Something went wrong. Please try again.'
         setMessages(prev =>
           prev.map(m => m.id === botMsgId
