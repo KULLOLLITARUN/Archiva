@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List
 
 from config import MAX_INGEST_CHARS
+from ingestion.chunker import is_log_file
 
 
 def compute_hash(content: bytes) -> str:
@@ -65,25 +66,30 @@ def parse_txt(content: bytes, filename: str) -> List[Dict]:
 
 # ── PDF ───────────────────────────────────────────────────────────────────────
 
+def _cell(value) -> str:
+    """A cell on one line: a line break inside it would cut its row in two."""
+    return " ".join(("" if value is None else str(value)).split())
+
+
 def _render_table_rows(rows: List[List]) -> str:
     """
     Render a pdfplumber-extracted table (list of rows, each a list of cell
     strings) as "col=value, col=value" lines — one line per data row, header
-    row supplying field names. Same format parse_csv() already produces, so
-    is_table_text()/chunk_page()'s row-aware chunking (ingestion/chunker.py)
-    pick this up automatically regardless of which parser produced it.
+    row supplying field names. Same format parse_csv() produces. Callers mark
+    the entry kind="table": the shape can't always be recognised afterwards
+    (a value like "Pune, India" has a comma of its own).
     """
     rows = [r for r in rows if r and any(c for c in r)]
     if len(rows) < 2:
         return ""
 
-    header = [str(h or "").strip() for h in rows[0]]
+    header = [_cell(h) for h in rows[0]]
     lines = []
     for row in rows[1:]:
         pairs = [
-            f"{h}={str(v).strip()}"
+            f"{h}={_cell(v)}"
             for h, v in zip(header, row)
-            if h and v is not None and str(v).strip()
+            if h and _cell(v)
         ]
         if pairs:
             lines.append(", ".join(pairs))
@@ -149,7 +155,7 @@ def parse_pdf(content: bytes, filename: str) -> Iterator[Dict]:
                         table_text = _render_table_rows(table_rows)
                         if table_text:
                             yielded_any = True
-                            yield {"page": i, "text": table_text}
+                            yield {"page": i, "text": table_text, "kind": "table"}
                 except Exception:
                     pass
     finally:
@@ -169,7 +175,7 @@ def parse_docx(content: bytes, filename: str) -> List[Dict]:
     Paragraph text becomes one page entry. Each table becomes its OWN page
     entry too, rendered as "col=value" rows (first row as headers) instead
     of raw "|"-joined cells — the same format parse_csv() and parse_pdf()'s
-    table extraction already use, so is_table_text() picks it up and
+    table extraction already use, marked kind="table" so
     chunk_page() (ingestion/chunker.py) keeps the whole table together as
     one retrievable unit instead of fragmenting it into scattered row
     chunks mixed in with prose.
@@ -195,7 +201,7 @@ def parse_docx(content: bytes, filename: str) -> List[Dict]:
         rows = [[cell.text.strip() for cell in row.cells] for row in table.rows]
         table_text = _render_table_rows(rows)
         if table_text:
-            pages.append({"page": 1, "text": table_text})
+            pages.append({"page": 1, "text": table_text, "kind": "table"})
 
     if not pages:
         pages.append({"page": 1, "text": ""})
@@ -232,12 +238,16 @@ def parse_csv(content: bytes, filename: str) -> List[Dict]:
     header, *data_rows = rows
     lines = []
     for row in data_rows:
-        pairs = [f"{h.strip()}={v.strip()}" for h, v in zip(header, row) if h.strip()]
+        pairs = [f"{_cell(h)}={_cell(v)}" for h, v in zip(header, row) if h.strip()]
         if pairs:
             lines.append(", ".join(pairs))
 
     cleaned = clean_text("\n".join(lines))
-    return [{"page": 1, "text": cleaned}]
+    # An exported log keeps the log chunker: its pieces are twice as big, so
+    # twice as much of a long log fits under MAX_CHUNKS_PER_FILE.
+    if not cleaned or is_log_file(cleaned):
+        return [{"page": 1, "text": cleaned}]
+    return [{"page": 1, "text": cleaned, "kind": "table"}]
 
 
 # ── HTML ──────────────────────────────────────────────────────────────────────

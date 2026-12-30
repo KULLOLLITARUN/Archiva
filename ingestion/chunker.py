@@ -78,10 +78,14 @@ def is_log_file(text: str, sample_lines: int = 50, threshold: float = 0.30) -> b
 # input. Splitting on "," and checking each part is linear-time by
 # construction — no backtracking possible.
 
+# The commas inside "12,200" and "1,00,000". Fixed width, so still linear-time.
+_COMMA_IN_NUMBER_RE = re.compile(r"(?<=\d),(?=\d{2,3}(?!\d))")
+
+
 def _looks_like_table_row(line: str) -> bool:
     """True if every comma-separated part of *line* is "key=value" with
     non-empty text on both sides of exactly one "=" sign."""
-    parts = line.split(",")
+    parts = _COMMA_IN_NUMBER_RE.sub("", line).split(",")
     if len(parts) < 2:
         return False
     for part in parts:
@@ -444,9 +448,8 @@ def chunk_page(
     (parse_pdf() yields a prose entry AND a table entry both tagged with
     the PDF's real page number), so their chunk_ids don't collide.
 
-    kind: "table" or "text" when the reader knows which it is (Docling does),
-    so it isn't guessed from the shape. The guess fails on a value like
-    "$12,200".
+    kind: "table" or "text" when the reader knows which it is, so it isn't
+    guessed from the shape. The guess fails on a value like "Pune, India".
     """
     uploaded_at = datetime.now(timezone.utc).isoformat()
 

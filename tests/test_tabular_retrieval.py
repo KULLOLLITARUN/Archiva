@@ -9,10 +9,15 @@ so any child chunk matched by search still expands back to the FULL table
 via parent_text — see ingestion/chunker.py's chunk_page() docstring.
 """
 
+import csv
+import io
+import sys
 from pathlib import Path
 
+import pytest
+
 from ingestion.chunker import chunk_document, chunk_page, is_table_text
-from ingestion.parser import _render_table_rows, parse_docx, parse_pdf
+from ingestion.parser import _render_table_rows, parse_csv, parse_docx, parse_pdf
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -197,7 +202,7 @@ def test_parse_pdf_still_works_if_pdfplumber_import_fails(monkeypatch):
 
 # ── tables marked by the reader (Docling) ─────────────────────────────────────
 
-MARKED = "City=Delhi, Limit=$12,200\nCity=Pune, Limit=$9,400"
+MARKED = "City=Delhi, India, Limit=$12,200\nCity=Pune, India, Limit=$9,400"
 
 
 def test_a_marked_table_is_a_table_whatever_its_values_look_like():
@@ -217,3 +222,64 @@ def test_marked_text_is_never_a_table():
     assert is_table_text(text)
     [chunk] = chunk_document([{"page": 1, "text": text, "kind": "text"}], "f1", "a.pdf", "pdf")
     assert chunk["metadata"]["section"] == "Page 1"
+
+
+# ── rows whose values contain commas, line breaks or nothing ──────────────────
+
+@pytest.mark.parametrize("row", [
+    "City=Delhi, Limit=$12,200", "City=Delhi, Limit=1,234,567.50", "City=Delhi, Limit=1,00,000",
+])
+def test_commas_inside_numbers_do_not_hide_a_table_row(row):
+    assert is_table_text(row)
+
+
+@pytest.mark.parametrize("line", ["It cost 12,200, and x=5", "x=5, about 1,200 of them", "x=1,200"])
+def test_a_number_with_a_comma_does_not_make_prose_a_table(line):
+    assert not is_table_text(line)
+
+
+HEADER = ["Item", "Place", "Limit\n(USD)"]
+AWKWARD = [["Desk\nlamp", "Pune, India", "$1,200"], ["Chair", "Oslo", ""], ["Shelf", "Rome, Italy", "$12,300"]]
+
+
+def _docx(rows):
+    from docx import Document
+    document = Document()
+    table = document.add_table(len(rows), len(rows[0]))
+    for r, row in enumerate(rows):
+        for c, value in enumerate(row):
+            table.cell(r, c).text = value
+    out = io.BytesIO()
+    document.save(out)
+    return parse_docx(out.getvalue(), "t.docx")
+
+
+def _csv(rows):
+    out = io.StringIO()
+    csv.writer(out).writerows(rows)
+    return parse_csv(out.getvalue().encode(), "t.csv")
+
+
+def _pdf(rows, monkeypatch):
+    # Only the table finder is faked: the text and everything after it are real.
+    page = type("Page", (), {"extract_tables": lambda self: [rows]})()
+    fake = type("Pdf", (), {"pages": [page], "close": lambda self: None})()
+    monkeypatch.setitem(sys.modules, "pdfplumber", type("M", (), {"open": staticmethod(lambda f: fake)}))
+    return list(parse_pdf((FIXTURES_DIR / "quarterly_budget.pdf").read_bytes(), "t.pdf"))
+
+
+@pytest.mark.parametrize("kind", ["pdf", "docx", "csv"])
+def test_every_row_stays_on_its_own_line(monkeypatch, kind):
+    rows = [HEADER] + AWKWARD
+    pages = {"pdf": lambda: _pdf(rows, monkeypatch), "docx": lambda: _docx(rows), "csv": lambda: _csv(rows)}[kind]()
+    [chunk] = [c for c in chunk_document(pages, "f1", f"t.{kind}", kind)
+               if c["metadata"]["section"] == "Page 1 | Table"]
+    lines = chunk["text"].splitlines()
+    assert lines[0] == "Item=Desk lamp, Place=Pune, India, Limit (USD)=$1,200"
+    assert [line.split(",")[0] for line in lines] == ["Item=Desk lamp", "Item=Chair", "Item=Shelf"]
+
+
+def test_an_exported_log_still_uses_the_log_chunker():
+    rows = [["Time", "Level"]] + [[f"2026-01-{d:02d} 10:00:00", "ERROR"] for d in range(1, 9)]
+    chunks = chunk_document(_csv(rows), "f1", "t.csv", "csv")
+    assert {c["metadata"]["section"] for c in chunks} == {"Page 1"}
