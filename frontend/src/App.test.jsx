@@ -106,6 +106,44 @@ describe('App', () => {
     expect(screen.getByRole('heading', { name: 'Again?' })).toBeInTheDocument()
   })
 
+  describe('an answer to a conversation that was left', () => {
+    const newConversation = () => fireEvent.click(screen.getByRole('button', { name: 'New conversation' }))
+    const lateEndings = [
+      ['finishes', ({ onToken, onDone }) => { onToken('Old answer.'); onDone({ ...done, sources: [] }) }],
+      ['fails', ({ onError }) => onError('HTTP 500', { unreachable: false, cutOff: true })],
+    ]
+
+    it.each(lateEndings)('leaves the new answer and its source alone when it %s', async (_, end) => {
+      render(<App />)
+      await ask('Old question?')
+      const old = api.streamChat.mock.lastCall[0]
+      newConversation()
+      const finish = await ask('New question?')
+      finish()
+      expect(screen.getByRole('heading', { name: 'leave.txt' })).toBeInTheDocument()
+      act(() => end(old))
+      expect(screen.getByRole('heading', { name: 'leave.txt' })).toBeInTheDocument()
+      expect(screen.queryByText('Old answer.')).not.toBeInTheDocument()
+    })
+
+    it.each(lateEndings)('leaves the new question waiting when it %s', async (_, end) => {
+      render(<App />)
+      await ask('Old question?')
+      const old = api.streamChat.mock.lastCall[0]
+      newConversation()
+      const finish = await ask('New question?')
+      act(() => end(old))
+      expect(screen.getByText('Searching your 3 documents…')).toBeInTheDocument()
+      expect(screen.getByText('The passages will appear here with the answer.')).toBeInTheDocument()
+      const box = screen.getByLabelText('Ask a follow-up question')
+      fireEvent.change(box, { target: { value: 'Too early?' } })
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(api.streamChat).toHaveBeenCalledTimes(2)
+      finish()
+      expect(screen.getByRole('heading', { name: 'leave.txt' })).toBeInTheDocument()
+    })
+  })
+
   it('uses the library to choose questions on the home page and passages in a conversation', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'vendors.txt' }))

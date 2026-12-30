@@ -145,15 +145,23 @@ export default function App() {
     setSelectedId(null)   // the source column waits for the new answer
     setHomeDocId(null)
 
+    // Leaving the conversation doesn't cancel the request: the server saves the
+    // answer once it is sent, so it can be found under Conversations. But when it
+    // ends, it must not touch the conversation now on screen.
+    let left = false
+    cancelStreamRef.current = () => { left = true }
+
     streamChat({
       message: text,
       session_id: sessionId,
       onToken(token) {
+        if (left) return
         setMessages(prev =>
           prev.map(m => m.id === botMsgId ? { ...m, content: m.content + token } : m)
         )
       },
       onDone(d) {
+        if (left) return
         setMessages(prev =>
           prev.map(m => m.id === botMsgId ? {
             ...m,
@@ -179,6 +187,7 @@ export default function App() {
         cancelStreamRef.current = null
       },
       onError(_reason, { unreachable = false, cutOff = false } = {}) {
+        if (left) return
         const content = unreachable
           ? 'Archiva’s server isn’t answering. Check that it is running, then ask again.'
           : cutOff
