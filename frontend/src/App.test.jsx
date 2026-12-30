@@ -89,13 +89,21 @@ describe('App', () => {
   it.each([
     [{ unreachable: true }, /server isn’t answering/],
     [{ unreachable: false }, /Something went wrong/],
+    [{ unreachable: false, cutOff: true }, /answer was cut off/],
+    [{ unreachable: true, cutOff: true }, /server isn’t answering/],
   ])('says whether the server is there when a question fails: %o', async (info, text) => {
     render(<App />)
     const box = await screen.findByRole('textbox')
     fireEvent.change(box, { target: { value: 'How much leave?' } })
     fireEvent.keyDown(box, { key: 'Enter' })
+    act(() => api.streamChat.mock.lastCall[0].onToken('Twenty da'))
     act(() => api.streamChat.mock.lastCall[0].onError('HTTP 500', info))
     expect(screen.getByText(text)).toBeInTheDocument()
+    expect(screen.queryByText(/Twenty da/)).not.toBeInTheDocument()   // half an answer is not an answer
+    const next = screen.getByLabelText('Ask a follow-up question')
+    fireEvent.change(next, { target: { value: 'Again?' } })
+    fireEvent.keyDown(next, { key: 'Enter' })
+    expect(screen.getByRole('heading', { name: 'Again?' })).toBeInTheDocument()
   })
 
   it('uses the library to choose questions on the home page and passages in a conversation', async () => {

@@ -146,6 +146,54 @@ describe('streamChat: is the server there at all?', () => {
   })
 })
 
+describe('streamChat: an answer that stops halfway', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  const ask = reader => {
+    vi.stubGlobal('fetch', vi.fn(async url => (
+      String(url).endsWith('/health') ? { ok: true } : { ok: true, body: { getReader: () => reader } }
+    )))
+    const onDone = vi.fn()
+    const onError = vi.fn()
+    const asked = streamChat({ message: 'hi', session_id: 's1', onToken: () => {}, onDone, onError })
+    return { asked, onDone, onError }
+  }
+  const piece = { value: new TextEncoder().encode(sseChunk({ token: 'Hel', done: false })), done: false }
+
+  it('is reported when the stream ends without its last message', async () => {
+    const { asked, onDone, onError } = ask(fakeReader([sseChunk({ token: 'Hel', done: false })]))
+    await asked
+    expect(onDone).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][1]).toEqual({ unreachable: false, cutOff: true })
+  })
+
+  it('is reported when the connection stays open but goes silent', async () => {
+    vi.useFakeTimers()
+    const cancel = vi.fn(async () => {})
+    const read = vi.fn().mockResolvedValueOnce(piece).mockReturnValue(new Promise(() => {}))
+    const { asked, onError } = ask({ read, cancel })
+    await vi.advanceTimersByTimeAsync(19_000)
+    expect(onError).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2_000)
+    await asked
+    expect(onError.mock.calls[0][1].cutOff).toBe(true)
+    expect(cancel).toHaveBeenCalled()
+  })
+
+  it('does not count a slow stream as cut off while pieces keep coming', async () => {
+    vi.useFakeTimers()
+    const last = { value: new TextEncoder().encode(sseChunk({ token: '', done: true })), done: false }
+    const after = (ms, v) => () => new Promise(r => setTimeout(() => r(v), ms))
+    const read = vi.fn().mockImplementationOnce(after(15_000, piece)).mockImplementationOnce(after(15_000, last))
+    const { asked, onDone, onError } = ask({ read })
+    await vi.advanceTimersByTimeAsync(31_000)
+    await asked
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(onError).not.toHaveBeenCalled()
+  })
+})
+
 // ── apiGetSuggestions ──────────────────────────────────────────────────────────
 
 describe('apiGetSuggestions', () => {
