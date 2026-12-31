@@ -15,7 +15,7 @@ import PlaybookPanel   from './components/PlaybookPanel.jsx'
 import AdminDashboard  from './components/AdminDashboard.jsx'
 import HistoryPanel    from './components/HistoryPanel.jsx'
 import {
-  streamChat, apiGetFiles, apiGetSuggestions, waitForBackend, apiExportConversation, apiGetConversation,
+  streamChat, apiGetFiles, apiGetSuggestions, apiGetDocumentQuestions, waitForBackend, apiExportConversation, apiGetConversation,
 } from './api.js'
 import { turnsToMessages } from './history.js'
 import { isBeingReadAgain } from './docs.js'
@@ -90,6 +90,22 @@ export default function App() {
       })
   }, [])
   useEffect(() => () => clearTimeout(suggestRetry.current.timer), [])
+
+  // The "Get questions" button, by file_id. Kept here so it still says what it
+  // is doing after another document has been picked and this one picked again.
+  const [asking, setAsking] = useState({})
+  const getQuestions = useCallback(fileId => {
+    setAsking(a => ({ ...a, [fileId]: { busy: true } }))
+    apiGetDocumentQuestions(fileId)
+      .then(found => {
+        setDynTopics(had => {
+          const known = new Set(had.flatMap(t => t.prompts || []))
+          return [...had, ...found.filter(t => !t.prompts.some(p => known.has(p)))]
+        })
+        setAsking(a => ({ ...a, [fileId]: undefined }))
+      })
+      .catch(err => setAsking(a => ({ ...a, [fileId]: { error: err.message } })))
+  }, [])
 
   // Wait for backend, then load initial data
   useEffect(() => {
@@ -367,7 +383,7 @@ export default function App() {
             inlineSource={narrow ? source : null}
             onSelect={citeAnswer}
             onCite={citeAnswer}
-            home={{ topicsLoaded, docsLoaded, sending, doc: homeDoc, onAllDocs: () => setHomeDocId(null), onAddDocs: addDocs }}
+            home={{ topicsLoaded, asking, onGetQuestions: getQuestions, docsLoaded, sending, doc: homeDoc, onAllDocs: () => setHomeDocId(null), onAddDocs: addDocs }}
           />
 
           {hasMessages && (

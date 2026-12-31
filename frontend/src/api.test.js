@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiGetSuggestions, apiUpload, streamChat } from './api.js'
+import { apiGetDocumentQuestions, apiGetSuggestions, apiUpload, streamChat } from './api.js'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -191,6 +191,29 @@ describe('streamChat: an answer that stops halfway', () => {
     await asked
     expect(onDone).toHaveBeenCalledTimes(1)
     expect(onError).not.toHaveBeenCalled()
+  })
+})
+
+// ── apiGetDocumentQuestions ────────────────────────────────────────────────────
+
+describe('apiGetDocumentQuestions', () => {
+  const answer = (body, ok = true, status = 200) =>
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok, status, json: async () => body })))
+
+  it('asks about one document and returns its topics', async () => {
+    answer({ topics: [{ label: 'T' }], generated: true })
+    await expect(apiGetDocumentQuestions('a b')).resolves.toEqual([{ label: 'T' }])
+    expect(fetch).toHaveBeenCalledWith('/suggestions?file_id=a%20b')
+  })
+
+  it('throws the reason the server gave', async () => {
+    answer({ topics: [], generated: false, message: 'The AI service could not be reached.' })
+    await expect(apiGetDocumentQuestions('f1')).rejects.toThrow('The AI service could not be reached.')
+  })
+
+  it('says when there were too many requests', async () => {
+    answer({}, false, 429)
+    await expect(apiGetDocumentQuestions('f1')).rejects.toThrow('Wait a minute')
   })
 })
 

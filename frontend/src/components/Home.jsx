@@ -16,11 +16,17 @@ import { plural } from '../text.js'
 
 const FIRST = 6   // questions shown before "Show all"
 
-function Questions({ topics, topicsLoaded, doc, onAllDocs, onSend, busy, onPoint }) {
+function Questions({ topics, topicsLoaded, doc, only, asking, onGetQuestions, onAllDocs, onSend, busy, onPoint }) {
   const [all, setAll] = useState(false)
   useEffect(() => setAll(false), [doc])
   const questions = starterQuestions(topics, doc?.filename)
   const shown = all || doc ? questions : questions.slice(0, FIRST)
+
+  // The button is about one document: the picked one, or the only one there is.
+  const target = doc || only
+  const state = (target && asking[target.file_id]) || {}
+  const has = target ? starterQuestions(topics, target.filename).length > 0 : false
+  const get = () => { setAll(true); onGetQuestions(target.file_id) }
 
   return (
     <section className="start" id="start" aria-busy={!topicsLoaded || undefined}>
@@ -44,12 +50,21 @@ function Questions({ topics, topicsLoaded, doc, onAllDocs, onSend, busy, onPoint
       {shown.length < questions.length && (
         <button type="button" className="link start-more" onClick={() => setAll(true)}>Show all {questions.length} questions</button>
       )}
-      {!questions.length && (
+      {!questions.length && !state.busy && !state.error && (
         <p className="start-none" role="status">
           {!topicsLoaded ? 'Finding questions in your documents…'
             : doc ? 'No suggested questions for this document. Type your own above.'
               : 'No suggested questions right now. Type your own above.'}
         </p>
+      )}
+      {target && topicsLoaded && (
+        <div className="start-get">
+          {state.busy && <p role="status">Finding questions in <FileName>{target.filename}</FileName>…</p>}
+          {state.error && <p role="alert">{state.error}</p>}
+          <button type="button" className="start-btn" onClick={get} disabled={state.busy}>
+            {state.error ? 'Try again' : has ? 'Get more questions' : 'Get questions'}
+          </button>
+        </div>
       )}
     </section>
   )
@@ -72,7 +87,7 @@ function Empty({ files, incoming, onAddDocs }) {
   )
 }
 
-export default function Home({ topics, topicsLoaded, docsInfo, docsLoaded, sending = [], doc = null, onAllDocs, onSend, busy, onAddDocs }) {
+export default function Home({ topics, topicsLoaded, asking = {}, onGetQuestions, docsInfo, docsLoaded, sending = [], doc = null, onAllDocs, onSend, busy, onAddDocs }) {
   const { files = [], total_files: total = 0 } = docsInfo
   const ready = files.filter(f => docStatus(f).tone === 'ok')
   const empty = docsLoaded && !total
@@ -112,7 +127,8 @@ export default function Home({ topics, topicsLoaded, docsInfo, docsLoaded, sendi
         )}
       </section>
       {empty || !docsLoaded ? <section className="start" />
-        : <Questions {...{ topics, topicsLoaded, doc, onAllDocs, onSend, busy }} onPoint={point} />}
+        : <Questions {...{ topics, topicsLoaded, doc, asking, onGetQuestions, onAllDocs, onSend, busy }}
+          only={ready.length === 1 ? ready[0] : null} onPoint={point} />}
       <figure className="show">
         {shown ? <DocumentStack files={ready} front={front} incoming={arriving} behind={behind} /> : <BlankStack />}
         {shown && (
