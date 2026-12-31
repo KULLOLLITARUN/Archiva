@@ -48,6 +48,40 @@ describe('Home', () => {
     expect(screen.getByText(/No suggested questions for this document/)).toBeInTheDocument()
   })
 
+  it('offers to get questions for a picked document that has none', () => {
+    const onGetQuestions = vi.fn()
+    home({ topics: [topics[0]], doc: VENDORS, onGetQuestions })
+    fireEvent.click(screen.getByRole('button', { name: 'Get questions' }))
+    expect(onGetQuestions).toHaveBeenCalledWith('f2')
+  })
+
+  it('offers more when the picked document has some', () => {
+    home({ doc: VENDORS })
+    expect(screen.getByRole('button', { name: 'Get more questions' })).toBeInTheDocument()
+  })
+
+  it('shows no button when no document is picked among several', () => {
+    home()
+    expect(screen.queryByRole('button', { name: /Get .*questions/ })).not.toBeInTheDocument()
+  })
+
+  it('offers the button for the only document without it being picked', () => {
+    home({ topics: [], docsInfo: library([VENDORS]) })
+    expect(screen.getByRole('button', { name: 'Get questions' })).toBeInTheDocument()
+  })
+
+  it('says it is working, with the button off', () => {
+    home({ topics: [], doc: VENDORS, asking: { f2: { busy: true } } })
+    expect(screen.getByRole('status')).toHaveTextContent('Finding questions in vendors.pdf…')
+    expect(screen.getByRole('button', { name: 'Get questions' })).toBeDisabled()
+  })
+
+  it('shows why it failed, and offers to try again', () => {
+    home({ topics: [], doc: VENDORS, asking: { f2: { error: 'The AI service could not be reached.' } } })
+    expect(screen.getByRole('alert')).toHaveTextContent('The AI service could not be reached.')
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
+  })
+
   it('says questions are on the way instead of implying there are none', () => {
     home({ topics: [], topicsLoaded: false })
     expect(screen.getByRole('status')).toHaveTextContent('Finding questions in your documents…')

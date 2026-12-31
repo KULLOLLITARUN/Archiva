@@ -60,7 +60,8 @@ from chatbot.normalizer import normalize
 from chatbot.rewriter import rewrite
 from chatbot.intent import detect_intent
 from agents.safety import safety_check
-from agents.worker import call_groq
+from agents.worker import SERVICE_UNAVAILABLE_ANSWER, call_groq, is_rate_limited
+from llm.groq_manager import ApiKeyProblem
 from agents.validator import validate
 from agents.evidence import supporting_excerpt
 from agents.loop import NO_ANSWER_REASONS, run_reflection_loop, build_labeled_context
@@ -86,6 +87,31 @@ _suggestions_cache: dict = {"fingerprint": None, "result": None}
 
 def _suggestions_fingerprint() -> str:
     return ",".join(sorted(store.files.keys()))
+
+
+# Questions asked for one document with the "Get questions" button:
+# file_id -> (signature of the text they were checked against, topic cards).
+# Kept apart from the cache above so another upload doesn't throw them away.
+_document_questions: dict = {}
+
+
+def _text_signature(file_id: str) -> int:
+    return hash(tuple(c["text"] for c in store.get_file_chunks(file_id)))
+
+
+def _remembered_topics() -> list:
+    """The button's questions, for documents still loaded with the same text."""
+    topics: list = []
+    for file_id, (signature, own) in list(_document_questions.items()):
+        if file_id in store.files and _text_signature(file_id) == signature:
+            topics.extend(own)
+        else:
+            _document_questions.pop(file_id, None)   # deleted, or read again
+    return topics
+
+
+class _NoQuestions(Exception):
+    """Why no questions could be written, in words the page can show."""
 
 
 def _continue_background_jobs() -> None:
@@ -988,35 +1014,13 @@ async def reload_docs(request: Request) -> dict:
 
 # ── Dynamic Suggestions Agent ─────────────────────────────────────────────────
 
-@app.get("/suggestions", tags=["suggestions"])
-@limiter.limit("10/minute")
-async def get_suggestions(request: Request) -> dict:
-    """
-    Analyses uploaded document chunks and generates structured topic cards.
-    """
-    import re as _re
-
-    if store.is_empty():
-        return {"topics": [], "generated": False,
-                "message": "Upload documents to get suggestions."}
-
-    fingerprint = _suggestions_fingerprint()
-    if _suggestions_cache["fingerprint"] == fingerprint and _suggestions_cache["result"] is not None:
-        return _suggestions_cache["result"]
-
-    sample_chunks = _sample_for_suggestions(store.get_all_chunks(), total=30)
-
-    sample_text = "\n\n".join(
-        f"[{c['metadata']['filename']} p{c['metadata'].get('page',1)}]: {c['text'][:400]}"
-        for c in sample_chunks
-    )
-
-    system_prompt = (
+def _suggestion_prompt(cards: int) -> str:
+    return (
         "You are a document intelligence agent. Analyse the provided document excerpts "
         "and identify the most important, distinct themes or areas a user would want to explore. "
         "For each theme, generate a topic card.\n\n"
         "Rules:\n"
-        "- Create EXACTLY 4 topic cards.\n"
+        f"- Create EXACTLY {cards} topic cards.\n"
         "- Each card must be SPECIFIC to the actual content of these documents — "
         "  do NOT use generic labels like 'Overview' or 'Summary'.\n"
         "- Each card has: label (2-4 words), icon (single emoji), color (hex), "
@@ -1036,120 +1040,208 @@ async def get_suggestions(request: Request) -> dict:
         "Use a variety of colours from: #c98f3f #7fae8a #c17a4a #8fb4c2 #bd6b5c #c9a24a #a68a64 #6f8f7a"
     )
 
-    user_msg = f"Document excerpts:\n{sample_text}"
 
-    def _call_suggestions(model_id: str) -> str:
-        return call_groq(model_id, f"{system_prompt}\n\n{user_msg}", "")
 
-    def _generate_topics_raw() -> str:
-        # Try preferred Qwen model first; fall back to GROQ_STRONG if unavailable
+def _ask_for_topics(prompt: str) -> list:
+    """
+    The model's topic cards. The second model is asked when the first fails.
+
+    call_groq() returns an apology instead of raising when it gives up, so that
+    text has to be treated as a failure here, or the backup is never tried.
+    """
+    reason = "The AI service could not be reached."
+    for model_id in (GROQ_QWEN, GROQ_STRONG):
         try:
-            return _call_suggestions(GROQ_QWEN)
-        except Exception as qwen_err:
-            print(f"  [WARN]  [suggestions] {GROQ_QWEN} failed ({qwen_err}) -- falling back to {GROQ_STRONG}")
-            return _call_suggestions(GROQ_STRONG)
+            raw = call_groq(model_id, prompt, "")
+        except ApiKeyProblem as exc:
+            raise _NoQuestions(str(exc)) from exc   # the other model uses the same key
+        except Exception as exc:
+            print(f"  [WARN]  [suggestions] {model_id} failed: {exc}")
+            reason = "The AI service returned an error."
+            continue
+        if raw == SERVICE_UNAVAILABLE_ANSWER:
+            reason = ("The AI service has reached its usage limit. Try again later."
+                      if is_rate_limited(model_id) else "The AI service could not be reached.")
+            continue
+        match = re.search(r"\[.*\]", re.sub(r"```(?:json)?|```", "", raw), re.DOTALL)
+        try:
+            topics = json.loads(match.group()) if match else None
+        except ValueError:
+            topics = None
+        if isinstance(topics, list):
+            return topics
+        reason = "The AI service sent a reply that could not be read."
+    raise _NoQuestions(reason)
 
+
+def _clean_topics(topics: list, cards: int) -> list:
+    # Deep/saturated so these are still legible as text on the light
+    # "Modern Parchment" palette (frontend/src/styles.css) — the old
+    # values were tuned for a dark background and read as washed-out
+    # pastel there.
+    ALLOWED_COLORS = {"#8b4a12","#3f7350","#9c5a28","#3d6b78",
+                      "#a1483a","#8a5d14","#6b5638","#3d5c48"}
+    COLOR_CYCLE = list(ALLOWED_COLORS)
+    clean = []
+    for i, t in enumerate(topics[:cards]):
+        if not isinstance(t, dict):
+            continue
+        label   = str(t.get("label", f"Topic {i+1}"))[:30]
+        icon    = str(t.get("icon", "📄"))[:4]
+        color   = t.get("color", COLOR_CYCLE[i % len(COLOR_CYCLE)])
+        if color not in ALLOWED_COLORS:
+            color = COLOR_CYCLE[i % len(COLOR_CYCLE)]
+        prompts = [str(p) for p in t.get("prompts", []) if isinstance(p, str)][:4]
+        if not prompts:
+            continue
+        clean.append({"label": label, "icon": icon, "color": color, "prompts": prompts})
+    return clean
+
+
+def _answerable_topics(clean: list, file_id: str | None = None) -> list:
+    """
+    Drop every question the store can't answer: a real retrieve + rerank for
+    each, over all documents or only *file_id*. Without this the page offers
+    questions that end in "Not found in the document". CPU-bound, so callers
+    run it off the event loop.
+    """
+    from retrieval.search import hybrid_retrieve
+    from retrieval.reranker import rerank as _rerank
+
+    def _best_match(question: str) -> tuple[bool, str | None, list]:
+        """(answerable, file name of the best passage - None when not known,
+        other files that answer it about as well)."""
+        try:
+            scope = {"file_ids": [file_id]} if file_id else {}
+            candidates = hybrid_retrieve(question, store, top_k=SUGGESTION_CE_TOP_N, **scope)
+            by_file: dict = {}
+            for c in candidates:
+                by_file.setdefault(c.get("metadata", {}).get("filename"), []).append(c)
+            # One file at a time: rerank() drops passages with the same text,
+            # so of two versions of a document only one was ever named.
+            scores = {}
+            for filename, own in by_file.items():
+                ranked = _rerank(own, query=question, final_k=1)
+                if ranked:
+                    scores[filename] = ranked[0].get("reranker_score", ranked[0].get("score", -99.0))
+            if not scores:
+                return False, None, []
+            best = max(scores, key=scores.get)
+            enough = max(SUGGESTION_MIN_SCORE, scores[best] - SUGGESTION_SAME_ANSWER_MARGIN)
+            also = [f for f, score in scores.items() if f and f != best and score >= enough]
+            return scores[best] >= SUGGESTION_MIN_SCORE, best, also
+        except Exception:
+            return True, None, []   # fail open — keep the prompt if check errors
+
+    def _validate_topics() -> list:
+        validated = []
+        for topic in clean:
+            matches = [(p, *_best_match(p)) for p in topic["prompts"]]
+            kept = [(p, filename, also) for p, answerable, filename, also in matches if answerable]
+            if kept:
+                # "files" and "also" run parallel to "prompts": the UI shows
+                # which document each question is about, and offers it under
+                # the others that answer it too.
+                validated.append({**topic, "prompts": [p for p, _, _ in kept],
+                                  "files": [filename for _, filename, _ in kept],
+                                  "also": [also for _, _, also in kept]})
+        return validated
+
+    return _validate_topics()
+
+
+def _write_document_questions(file_id: str) -> dict:
+    """More questions about one document, none of them already offered."""
+    record = store.files.get(file_id)
+    if record is None:
+        raise _NoQuestions("This document is no longer in the library.")
+    chunks = store.get_file_chunks(file_id)
+    if not chunks:
+        raise _NoQuestions("This document has no readable text yet.")
+    signature = _text_signature(file_id)
+
+    general = (_suggestions_cache["result"] or {}).get("topics", [])
+    known = [p for t in general + _remembered_topics()
+             for p, f in zip(t["prompts"], t.get("files", [])) if f == record["filename"]]
+
+    excerpts = "\n\n".join(
+        f"[{c['metadata']['filename']} p{c['metadata'].get('page',1)}]: {c['text'][:400]}"
+        for c in _sample_for_suggestions(chunks, total=30)
+    )
+    prompt = f"{_suggestion_prompt(2)}\n\nDocument excerpts:\n{excerpts}"
+    if known:
+        prompt += "\n\nAlready offered, so write different ones:\n" + "\n".join(f"- {p}" for p in known)
+
+    written = _clean_topics(_ask_for_topics(prompt), 2)
+    seen = {p.strip().lower() for p in known}
+    for topic in written:
+        topic["prompts"] = [p for p in topic["prompts"] if p.strip().lower() not in seen]
+    written = [t for t in written if t["prompts"]]
+    if not written:
+        raise _NoQuestions("No new questions were found in this document.")
+
+    topics = _answerable_topics(written, file_id)
+    if not topics:
+        raise _NoQuestions("None of the questions written could be answered from this document.")
+    for topic in topics:
+        # Searched in this document alone, so it is the one each question is about.
+        topic["files"] = [record["filename"]] * len(topic["prompts"])
+        topic["also"] = [[] for _ in topic["prompts"]]
+
+    earlier = _document_questions.get(file_id)
+    kept = earlier[1] if earlier and earlier[0] == signature else []
+    _document_questions[file_id] = (signature, kept + topics)
+    return {"topics": topics, "generated": True}
+
+
+@app.get("/suggestions", tags=["suggestions"])
+@limiter.limit("10/minute")
+async def get_suggestions(request: Request, file_id: str | None = None) -> dict:
+    """
+    Topic cards of questions about the uploaded documents, or, with *file_id*,
+    new questions about that one. A failure says why in "message".
+    """
+    # Model calls and reranking block, so everything slow runs in the executor.
     event_loop = asyncio.get_event_loop()
 
+    if file_id:
+        try:
+            return await event_loop.run_in_executor(None, _write_document_questions, file_id)
+        except _NoQuestions as exc:
+            return {"topics": [], "generated": False, "message": str(exc)}
+        except Exception as exc:
+            print(f"  [ERR]  [suggestions] {exc}")
+            return {"topics": [], "generated": False, "message": "Something went wrong on the server."}
+
+    if store.is_empty():
+        return {"topics": [], "generated": False,
+                "message": "Upload documents to get suggestions."}
+
+    def _with_remembered(result: dict) -> dict:
+        return {**result, "topics": result["topics"] + _remembered_topics()}
+
+    fingerprint = _suggestions_fingerprint()
+    if _suggestions_cache["fingerprint"] == fingerprint and _suggestions_cache["result"] is not None:
+        return _with_remembered(_suggestions_cache["result"])
+
+    sample_text = "\n\n".join(
+        f"[{c['metadata']['filename']} p{c['metadata'].get('page',1)}]: {c['text'][:400]}"
+        for c in _sample_for_suggestions(store.get_all_chunks(), total=30)
+    )
+
+    def _general() -> list:
+        raw = _ask_for_topics(f"{_suggestion_prompt(4)}\n\nDocument excerpts:\n{sample_text}")
+        return _answerable_topics(_clean_topics(raw, 4))
+
     try:
-        # Same reasoning as the retrieval-gate below: call_groq() is a
-        # blocking network call — run it off the event loop so one slow
-        # /suggestions request can't stall every other concurrent request.
-        raw = await event_loop.run_in_executor(None, _generate_topics_raw)
-
-        raw = _re.sub(r"```(?:json)?|```", "", raw).strip()
-        match = _re.search(r'\[.*\]', raw, _re.DOTALL)
-        if not match:
-            return {"topics": [], "generated": False, "message": "Could not parse topics."}
-
-        topics = json.loads(match.group())
-
-        # Deep/saturated so these are still legible as text on the light
-        # "Modern Parchment" palette (frontend/src/styles.css) — the old
-        # values were tuned for a dark background and read as washed-out
-        # pastel there.
-        ALLOWED_COLORS = {"#8b4a12","#3f7350","#9c5a28","#3d6b78",
-                          "#a1483a","#8a5d14","#6b5638","#3d5c48"}
-        COLOR_CYCLE = list(ALLOWED_COLORS)
-        clean = []
-        for i, t in enumerate(topics[:4]):
-            if not isinstance(t, dict):
-                continue
-            label   = str(t.get("label", f"Topic {i+1}"))[:30]
-            icon    = str(t.get("icon", "📄"))[:4]
-            color   = t.get("color", COLOR_CYCLE[i % len(COLOR_CYCLE)])
-            if color not in ALLOWED_COLORS:
-                color = COLOR_CYCLE[i % len(COLOR_CYCLE)]
-            prompts = [str(p) for p in t.get("prompts", []) if isinstance(p, str)][:4]
-            if not prompts:
-                continue
-            clean.append({"label": label, "icon": icon, "color": color, "prompts": prompts})
-
-        # ── Retrieval-gate: drop any prompt the store can't answer ───────────
-        # Run a lightweight retrieve+rerank for each suggested question and
-        # discard any whose best cross-encoder score is below the threshold.
-        # This prevents the UI from surfacing a question that the LLM will
-        # inevitably answer with "Not found in the document."
-        #
-        # Each check does real retrieval + cross-encoder inference (both
-        # CPU-bound and synchronous) — up to 16 of them here (4 topics x 4
-        # prompts). Run the whole batch in the executor, same as /chat does
-        # for run_reflection_loop, so this doesn't stall the event loop for
-        # every other concurrent request.
-        from retrieval.search import hybrid_retrieve
-        from retrieval.reranker import rerank as _rerank
-
-        def _best_match(question: str) -> tuple[bool, str | None, list]:
-            """(answerable, file name of the best passage - None when not known,
-            other files that answer it about as well)."""
-            try:
-                candidates = hybrid_retrieve(question, store, top_k=SUGGESTION_CE_TOP_N)
-                by_file: dict = {}
-                for c in candidates:
-                    by_file.setdefault(c.get("metadata", {}).get("filename"), []).append(c)
-                # One file at a time: rerank() drops passages with the same text,
-                # so of two versions of a document only one was ever named.
-                scores = {}
-                for filename, own in by_file.items():
-                    ranked = _rerank(own, query=question, final_k=1)
-                    if ranked:
-                        scores[filename] = ranked[0].get("reranker_score", ranked[0].get("score", -99.0))
-                if not scores:
-                    return False, None, []
-                best = max(scores, key=scores.get)
-                enough = max(SUGGESTION_MIN_SCORE, scores[best] - SUGGESTION_SAME_ANSWER_MARGIN)
-                also = [f for f, score in scores.items() if f and f != best and score >= enough]
-                return scores[best] >= SUGGESTION_MIN_SCORE, best, also
-            except Exception:
-                return True, None, []   # fail open — keep the prompt if check errors
-
-        def _validate_topics() -> list:
-            validated = []
-            for topic in clean:
-                matches = [(p, *_best_match(p)) for p in topic["prompts"]]
-                kept = [(p, filename, also) for p, answerable, filename, also in matches if answerable]
-                if kept:
-                    # "files" and "also" run parallel to "prompts": the UI shows
-                    # which document each question is about, and offers it under
-                    # the others that answer it too.
-                    validated.append({**topic, "prompts": [p for p, _, _ in kept],
-                                      "files": [filename for _, filename, _ in kept],
-                                      "also": [also for _, _, also in kept]})
-            return validated
-
-        validated = await event_loop.run_in_executor(None, _validate_topics)
-
-        result = {"topics": validated, "generated": True}
-        # Only cache real successes — a transient LLM/parse failure above
-        # returns early without reaching here, so it's naturally retried on
-        # the next call instead of getting stuck cached.
-        _suggestions_cache["fingerprint"] = fingerprint
-        _suggestions_cache["result"] = result
-        return result
-
+        result = {"topics": await event_loop.run_in_executor(None, _general), "generated": True}
     except Exception as exc:
-        return {"topics": [], "generated": False, "message": str(exc)}
+        # Not cached, so the next call tries again.
+        return _with_remembered({"topics": [], "generated": False, "message": str(exc)})
 
+    _suggestions_cache["fingerprint"] = fingerprint
+    _suggestions_cache["result"] = result
+    return _with_remembered(result)
 
 # ── System endpoints ──────────────────────────────────────────────────────────
 

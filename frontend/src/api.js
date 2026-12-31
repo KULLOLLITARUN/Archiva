@@ -179,6 +179,22 @@ export async function apiGetSuggestions() {
   return { topics: data.topics || [], generated: data.generated || false }
 }
 
+// New questions about one document. Throws with the reason, in words the page
+// can show, whenever there are none to add.
+export async function apiGetDocumentQuestions(fileId) {
+  let res
+  try {
+    res = await fetch(`${BASE}/suggestions?file_id=${encodeURIComponent(fileId)}`)
+  } catch {
+    throw new Error('Can’t reach the server.')
+  }
+  if (res.status === 429) throw new Error('Too many requests. Wait a minute.')
+  const data = res.ok ? await safeJson(res) : null
+  if (!data) throw new Error(`The server returned an error (${res.status}).`)
+  if (!data.generated) throw new Error(data.message || 'No questions were written.')
+  return data.topics || []
+}
+
 // ── Admin ──────────────────────────────────────────────────────────────────────
 
 export async function adminGetDocuments() {

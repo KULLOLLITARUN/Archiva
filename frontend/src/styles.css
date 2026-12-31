@@ -195,6 +195,11 @@ button.doc-n:focus-visible::before { outline: 3px solid var(--focus); outline-of
 .start-h .link { flex: none; }
 .start-more { margin: 14px 10px 0; }
 .start-none { padding: 0 10px; color: var(--soft); }
+.start-get { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin: 16px 10px 0; overflow-wrap: anywhere; }
+.start-get p { color: var(--soft); }
+.start-btn { height: 42px; padding: 0 18px; font-weight: 650; color: var(--linkc); border: 1px solid currentColor; border-radius: 5px; }
+.start-btn:hover:not(:disabled) { background: var(--hover); }
+.start-btn:disabled { color: var(--soft); }
 .show { grid-area: 1 / 2 / 3 / 3; justify-self: center; width: 296px; margin: 74px 64px 40px 0; pointer-events: none; perspective-origin: 40% 30%; }
 .show .stack { height: 392px; transform: rotateX(-7deg) rotateY(-27deg); }
 .show .sheet { transform: translateZ(calc(var(--k) * -58px)); box-shadow: 0 0 0 .5px var(--shade); }
